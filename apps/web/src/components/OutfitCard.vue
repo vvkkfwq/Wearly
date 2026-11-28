@@ -18,33 +18,31 @@ defineProps<{ items: Item[]; favorite?: boolean }>()
 </script>
 
 <style lang="scss" scoped>
-/* 卡片统一 3:4。单品少的就是留白多——网格整齐比单张饱满更重要 */
 .card {
   position: relative;
-  aspect-ratio: 3 / 4;
+  aspect-ratio: var(--outfit-card-ratio);
   border-radius: var(--r-card);
   overflow: hidden;
 }
 
 .puzzle-area {
   position: absolute;
-  inset: 8%;
+  inset: 8% 7%;
 }
 
 .caption {
-  padding: 6px 0 2px;
-  text-align: center;
-  font-family: var(--font-display);
-  color: var(--ink-2);
+  padding: var(--sp-1) 2px 0;
+  color: var(--ink-3);
   font-size: var(--fs-label);
+  line-height: 20px;
 }
 
 .favorite {
   position: absolute;
   top: 7px;
-  left: 7px;
+  right: 7px;
   z-index: 1;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
 }
 </style>

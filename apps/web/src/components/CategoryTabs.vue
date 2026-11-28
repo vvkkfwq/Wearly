@@ -34,35 +34,51 @@ const tabs: { key: CategoryFilter; label: string }[] = [
 
 <style lang="scss" scoped>
 .tabs {
-  position: sticky;
-  top: var(--window-top, 0px);
-  z-index: 5;
   height: var(--cat-tabs-h);
-  border-radius: var(--r-sm);
-  background: var(--selector-bg);
   white-space: nowrap;
 }
 
-.row { display: flex; width: 100%; align-items: center; }
+.row {
+  display: flex;
+  width: max-content;
+  align-items: center;
+  gap: var(--sp-1);
+  height: 100%;
+}
 
 .tap {
-  flex: 0 0 25%;
+  position: relative;
+  flex: 0 0 auto;
   min-width: 44px;
   min-height: 44px;
-  padding: 0 8px;
+  padding: 0 10px;
   border: 0;
-  border-radius: var(--r-sm);
+  border-radius: 999px;
   background: transparent;
   color: var(--ink);
-  font: 500 var(--fs-body)/1 var(--font-display);
+  font: inherit;
+  font-size: var(--fs-action);
+  line-height: 1;
   cursor: pointer;
 }
 
+.tap::before {
+  position: absolute;
+  z-index: -1;
+  inset: 6px 0;
+  border-radius: inherit;
+  background: var(--selector-bg);
+  content: "";
+}
+
+.tap { isolation: isolate; }
+
 .tap.on {
-  background: var(--brand);
   color: var(--on-brand);
   font-weight: 600;
 }
+
+.tap.on::before { background: var(--brand); }
 
 .tap:focus-visible { outline-offset: -3px; outline-color: currentColor; }
 </style>

@@ -60,13 +60,14 @@ const emit = defineEmits<{ back: []; menu: [] }>()
 }
 
 .back::before {
-  display: block;
-  width: 10px;
-  height: 10px;
+  position: absolute;
+  inset: 0;
+  width: 16px;
+  height: 16px;
   margin: auto;
-  border: solid currentColor;
-  border-width: 0 0 1.5px 1.5px;
-  transform: rotate(45deg);
+  background: currentColor;
+  -webkit-mask: url('../static/chevron-left.svg') center / contain no-repeat;
+  mask: url('../static/chevron-left.svg') center / contain no-repeat;
   content: "";
 }
 </style>

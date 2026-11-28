@@ -1,5 +1,5 @@
 <template>
-  <view class="grid" :class="{ rail }">
+  <view class="grid" :class="{ 'picker-grid': selectedIds !== undefined }">
     <component
       :is="'button'"
       v-for="(item, index) in items"
@@ -12,7 +12,6 @@
     >
       <view class="image-tile garment-surface">
         <GarmentImage :item="item" />
-        <span v-if="selectedIds?.includes(item.id)" class="selected-mark" aria-hidden="true"></span>
       </view>
       <view class="caption">
         <text>{{ categoryLabel(item.category) }}</text>
@@ -27,7 +26,7 @@ import { categoryLabel } from '@/domain/categories'
 import GarmentImage from './GarmentImage.vue'
 import type { Item } from '@/domain/types'
 
-defineProps<{ items: Item[]; selectedIds?: string[]; rail?: boolean }>()
+defineProps<{ items: Item[]; selectedIds?: string[] }>()
 const emit = defineEmits<{ select: [Item] }>()
 </script>
 
@@ -60,54 +59,27 @@ const emit = defineEmits<{ select: [Item] }>()
 .caption {
   display: block;
   margin-top: 5px;
-  font: 500 var(--fs-action)/1.35 var(--font-display);
+  color: var(--ink-2);
+  font-size: var(--fs-action);
+  line-height: 1.35;
   padding-inline: 2px;
 }
 .cutout-status {
   display: block;
   color: var(--ink-2);
-  font: var(--fs-label)/1.35 var(--font-display);
+  font-size: var(--fs-label);
 }
 
-.rail {
-  grid-auto-flow: column;
-  grid-auto-columns: clamp(64px, 19.8vw, 92px);
-  grid-template-columns: none;
+.picker-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--sp-2);
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding: 4px var(--gutter) 4px 4px;
-  margin-inline: -4px calc(-1 * var(--gutter));
 }
 
-.rail .image-tile { aspect-ratio: 4 / 5; }
-.rail .caption { text-align: center; }
+.picker-grid .image-tile { aspect-ratio: 1 / 1; }
 
 .cell.picked .image-tile {
   outline: 2px solid var(--brand);
   outline-offset: -2px;
-}
-
-.selected-mark {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  background: var(--brand);
-}
-
-.selected-mark::after {
-  content: "";
-  position: absolute;
-  left: 5px;
-  top: 3px;
-  width: 4px;
-  height: 7px;
-  border: solid var(--on-brand);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
 }
 
 </style>

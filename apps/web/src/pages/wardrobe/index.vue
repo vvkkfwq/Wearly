@@ -5,9 +5,8 @@
         <text class="catalog-wordmark">Wearly</text>
         <h1 class="catalog-heading">衣橱</h1>
       </view>
-      <component :is="'button'" class="catalog-action" @click="onAdd">
+      <component :is="'button'" class="add-item" aria-label="录入单品" @click="onAdd">
         <image class="action-icon" src="/static/plus.svg" mode="aspectFit" aria-hidden="true" />
-        录入单品
       </component>
     </header>
     <view class="filter-bar">
@@ -88,13 +87,33 @@ function onAdd() {
 </script>
 
 <style lang="scss" scoped>
-.catalog-header { border-bottom: 0; }
+.catalog-header {
+  align-items: center;
+  padding-bottom: var(--sp-2);
+  border-bottom: 0;
+}
+
+.add-item {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.add-item .action-icon { filter: brightness(0); }
+
 .filter-bar {
   position: sticky;
   top: var(--window-top, 0px);
   z-index: 5;
   margin-inline: calc(-1 * var(--gutter));
-  padding: var(--sp-2) var(--gutter);
+  padding: 0 var(--gutter);
   background: var(--bg);
 }
 .body { padding: var(--sp-2) 0 var(--sp-8); }

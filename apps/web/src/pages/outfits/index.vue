@@ -118,7 +118,7 @@ function goCreate() {
 .grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--sp-3);
+  gap: var(--sp-3) var(--sp-2);
   padding-bottom: var(--sp-8);
 }
 

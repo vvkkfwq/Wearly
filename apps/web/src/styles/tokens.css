@@ -28,6 +28,7 @@
   /* 圆角 */
   --r-card: 8px;
   --r-sm: 7px;
+  --outfit-card-ratio: 4 / 5;
 
   /* 品类筛选栏 */
   --cat-tabs-h: 44px;

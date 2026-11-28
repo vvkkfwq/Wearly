@@ -1,6 +1,7 @@
 <template>
   <view class="catalog-page composer">
     <CatalogPageHeader
+      class="composer-header"
       :title="editingId ? '编辑搭配' : '新建搭配'"
       :menu-label="editingId ? '搭配操作' : undefined"
       :menu-disabled="!initialLoaded || saving"
@@ -19,7 +20,7 @@
       <EmptyState v-else-if="loadFailed" text="衣橱加载失败。" action="重试" @action="load" />
       <text v-else-if="items === null" class="t-label picker-message">正在加载衣橱</text>
       <text v-else-if="!pickerItems.length" class="t-label picker-message">这个品类还没有单品</text>
-      <ItemGrid v-else :items="pickerItems" :selected-ids="selectedIds" rail @select="onToggle" />
+      <ItemGrid v-else :items="pickerItems" :selected-ids="selectedIds" @select="onToggle" />
     </section>
 
     <aside class="dock">
@@ -203,13 +204,35 @@ async function onSave() {
 <style lang="scss" scoped>
 .composer {
   max-width: 520px;
-  padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+}
+
+.composer-header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: calc(60px + env(safe-area-inset-top, 0px));
+  padding-right: 44px;
+}
+
+.composer-header :deep(.back) {
+  position: relative;
+  inset: auto;
+  flex: 0 0 44px;
+}
+
+.composer-header :deep(.back)::after {
+  position: absolute;
+  inset: 4px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  content: "";
 }
 
 .preview {
   position: relative;
-  height: clamp(210px, calc(100svh - 398px), 396px);
-  padding: clamp(12px, 3.8vw, 20px);
+  height: clamp(196px, min(calc(100svh - 350px), calc((100vw - 2 * var(--gutter)) / 1.18)), 380px);
+  padding: 7% 9%;
   border-radius: 12px;
 }
 
@@ -220,11 +243,13 @@ async function onSave() {
   place-items: center;
 }
 
-.picker { margin-top: 18px; }
+.picker { margin-top: var(--sp-3); }
 
 .picker h2 {
-  margin: 0 0 var(--sp-2);
-  font: 600 21px/1.25 var(--font-display);
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.35;
 }
 
 .picker-message {
@@ -233,7 +258,6 @@ async function onSave() {
 }
 
 .picker :deep(.tabs) {
-  position: static;
   margin-bottom: var(--sp-2);
 }
 
@@ -241,7 +265,7 @@ async function onSave() {
   position: fixed;
   inset: auto 0 0;
   z-index: 10;
-  padding: var(--sp-2) var(--gutter) calc(12px + env(safe-area-inset-bottom, 0px));
+  padding: 0 var(--gutter) calc(var(--sp-2) + env(safe-area-inset-bottom, 0px));
   background: var(--bg);
 }
 
@@ -251,14 +275,11 @@ async function onSave() {
   justify-content: space-between;
   gap: var(--sp-3);
   max-width: calc(520px - 2 * var(--gutter));
-  min-height: 50px;
   margin: auto;
-  padding: 4px 4px 4px var(--sp-4);
-  border-radius: 12px;
-  background: var(--selector-bg);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--line);
 }
 
-.count, .save { font: 600 var(--fs-body)/1.3 var(--font-display); }
-.save { width: 46%; }
+.count { color: var(--ink-2); }
 .save:disabled { opacity: .55; cursor: default; }
 </style>

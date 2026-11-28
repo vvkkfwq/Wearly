@@ -12,14 +12,14 @@ withDefaults(defineProps<{ count?: number }>(), { count: 6 })
 .grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--sp-3);
+  gap: var(--sp-3) var(--sp-2);
   padding-block: 45px var(--sp-8);
 }
 
-/* 占位块与真实卡片同为 3:4，加载完成时不会有布局跳动 */
 .skel {
-  aspect-ratio: 3 / 4;
+  aspect-ratio: var(--outfit-card-ratio);
   min-width: 0;
+  margin-bottom: var(--sp-6);
   border-radius: var(--r-card);
   border: 1px solid var(--line);
   background: var(--canvas);
