@@ -1,26 +1,46 @@
 <template>
   <view class="catalog-page capture-page">
     <CatalogPageHeader title="录入单品" @back="goBack" />
-    <component v-if="!shot" :is="'button'" class="catalog-action" @click="pickPhoto">拍照或选照片</component>
-    <view v-if="shot" class="shot" :class="{ 'garment-surface': previewUrl }">
-      <image class="preview" :src="previewUrl || shot.url" mode="aspectFit" />
-      <CutoutProgress v-if="processing" />
-    </view>
-    <view v-if="shot" class="preview-controls">
-      <component
-        :is="'button'"
-        class="text-action preview-action"
-        :disabled="saving"
-        @click="previewError === 'cutout' ? retryPreview() : pickPhoto()"
-      >{{ previewError === 'cutout' ? '重新去背景' : '换一张照片' }}</component>
-      <p v-if="previewError" class="t-label" role="alert">
-        {{ previewError === 'photo' ? '无法读取这张照片，请换一张。' : '去背景失败，照片还没有保存。' }}
-      </p>
+
+    <view v-if="!shot" class="upload-empty">
+      <view class="upload-card garment-surface">
+        <image class="upload-icon" src="/static/camera.svg" mode="aspectFit" aria-hidden="true" />
+        <text class="upload-title">拍摄或导入衣物照片</text>
+        <text class="upload-sub">AI 会自动去除背景，支持同时选择品类</text>
+        <component :is="'button'" class="catalog-action upload-btn" @click="pickPhoto">
+          拍照或选照片
+        </component>
+      </view>
     </view>
 
-    <template v-if="shot">
-      <section aria-labelledby="capture-categories">
-        <h2 id="capture-categories">选品类</h2>
+    <template v-else>
+      <view class="shot" :class="{ 'garment-surface': previewUrl }">
+        <view class="shot-pad">
+          <image class="preview" :class="{ cutout: Boolean(previewUrl) }" :src="previewUrl || shot.url" mode="aspectFit" />
+        </view>
+        <CutoutProgress v-if="processing" />
+        <component
+          v-if="!processing"
+          :is="'button'"
+          class="floating-rephoto"
+          :disabled="saving"
+          @click="previewError === 'cutout' ? retryPreview() : pickPhoto()"
+        >
+          {{ previewError === 'cutout' ? '重新去背景' : '换一张' }}
+        </component>
+      </view>
+
+      <view v-if="previewError" class="error-banner" role="alert">
+        <text class="error-text">
+          {{ previewError === 'photo' ? '无法读取这张照片，请换一张重试。' : '去背景失败，照片尚未保存，可重试或换照。' }}
+        </text>
+      </view>
+
+      <section class="cat-section" aria-labelledby="capture-categories">
+        <view class="cat-head">
+          <h2 id="capture-categories">选择品类</h2>
+          <text class="cat-hint">{{ picked ? '已选择' : '必选' }}</text>
+        </view>
         <view class="cats">
           <component
             :is="'button'"
@@ -35,8 +55,22 @@
       </section>
 
       <view class="actions">
-        <component :is="'button'" class="catalog-action" :disabled="saving || !!previewError" @click="save('again')">存好，再拍一件</component>
-        <component :is="'button'" class="catalog-action secondary" :disabled="saving || !!previewError" @click="save('done')">存好，回衣橱</component>
+        <component
+          :is="'button'"
+          class="catalog-action primary-save"
+          :disabled="saving || !!previewError"
+          @click="save('again')"
+        >
+          {{ saving ? '正在保存…' : '存好，再拍一件' }}
+        </component>
+        <component
+          :is="'button'"
+          class="secondary-save"
+          :disabled="saving || !!previewError"
+          @click="save('done')"
+        >
+          存好，回衣橱
+        </component>
       </view>
     </template>
   </view>
@@ -157,25 +191,72 @@ async function save(next: 'again' | 'done') {
     goBack()
     return
   }
-  uni.showToast({ title: '存好了', icon: 'none' })
-  // 系统选图需要新的用户手势，异步保存后显示下一件的拍照入口。
+  uni.showToast({ title: '已存入衣橱', icon: 'none' })
   clearPhoto()
 }
 </script>
 
 <style lang="scss" scoped>
 .capture-page {
-  max-width: 520px;
-  padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  max-width: 540px;
+  padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+}
+
+.upload-empty {
+  margin-top: var(--sp-4);
+}
+
+.upload-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 320px;
+  padding: var(--sp-6);
+  border: 1.5px dashed var(--line-strong);
+  border-radius: 24px;
+  text-align: center;
+}
+
+.upload-icon {
+  width: 32px;
+  height: 32px;
+  opacity: 0.72;
+  margin-bottom: 4px;
+}
+
+.upload-title {
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.upload-sub {
+  color: var(--ink-2);
+  font-size: var(--fs-label);
+}
+
+.upload-btn {
+  margin-top: 10px;
+  min-width: 180px;
 }
 
 .shot {
   position: relative;
   aspect-ratio: 4 / 3;
-  max-height: 38svh;
-  padding: var(--sp-2);
-  border-radius: 12px;
+  max-height: 40svh;
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
   background: var(--canvas);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.shot-pad {
+  position: absolute;
+  inset: 8%;
 }
 
 .preview {
@@ -183,54 +264,128 @@ async function save(next: 'again' | 'done') {
   width: 100%;
   height: 100%;
 }
-.preview-controls { margin-top: var(--sp-2); }
-.preview-controls p { margin: var(--sp-1) 0 0; }
-.preview-action {
-  display: block;
-  margin-inline: auto;
-  text-decoration: underline dashed;
-  text-underline-offset: .22em;
+
+.preview.cutout {
+  filter: drop-shadow(0 6px 12px rgba(24, 24, 27, 0.10)) drop-shadow(0 1px 2px rgba(24, 24, 27, 0.06));
 }
 
-h2 {
-  margin: var(--sp-4) 0 var(--sp-2);
-  font: 600 21px/1.25 var(--font-display);
+.floating-rephoto {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--ink);
+  font: 500 13px/1 var(--font-display);
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+}
+
+.floating-rephoto:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.error-banner {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+}
+
+.error-text {
+  color: var(--accent);
+  font-size: var(--fs-label);
+  font-weight: 500;
+}
+
+.cat-section {
+  margin-top: 20px;
+}
+
+.cat-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.cat-head h2 {
+  margin: 0;
+  font: 600 16px/1.3 var(--font-display);
+  letter-spacing: -0.015em;
+}
+
+.cat-hint {
+  color: var(--ink-3);
+  font-size: var(--fs-label);
 }
 
 .cats {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--sp-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .cat {
-  min-height: 44px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--selector-bg);
+  min-height: 42px;
+  padding: 0 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background: var(--surface);
   color: var(--ink);
-  font: 500 var(--fs-body)/1.3 var(--font-display);
+  font: 500 var(--fs-action)/1 var(--font-display);
   cursor: pointer;
+  transition: transform 0.16s var(--ease-out), background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.cat:active {
+  transform: scale(0.95);
 }
 
 .cat.on {
   border-color: var(--brand);
   background: var(--brand);
   color: var(--on-brand);
+  box-shadow: var(--shadow-xs);
 }
 
 .actions {
   display: grid;
-  gap: var(--sp-2);
-  margin-top: var(--sp-4);
+  gap: 10px;
+  margin-top: 24px;
 }
 
-.secondary {
-  border: 1px solid var(--line);
-  background: transparent;
+.primary-save {
+  width: 100%;
+  min-height: 48px;
+}
+
+.secondary-save {
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background: var(--surface);
   color: var(--ink);
+  font: 500 var(--fs-action)/1 var(--font-display);
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-out), background-color 0.16s ease;
 }
 
-.preview-action:disabled,
-.actions button:disabled { opacity: .55; cursor: default; }
+.secondary-save:active:not(:disabled) {
+  transform: scale(0.98);
+  background: var(--canvas);
+}
+
+.actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 </style>

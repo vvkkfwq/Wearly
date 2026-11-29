@@ -1,15 +1,18 @@
 <template>
   <header class="editor-header">
-    <component :is="'button'" class="back" aria-label="返回" @click="emit('back')" />
+    <component :is="'button'" class="icon-btn back" aria-label="返回" @click="emit('back')" />
     <h1>{{ title }}</h1>
-    <component
-      v-if="menuLabel"
-      :is="'button'"
-      class="page-menu"
-      :aria-label="menuLabel"
-      :disabled="menuDisabled"
-      @click="emit('menu')"
-    />
+    <view class="right-actions">
+      <slot name="right" />
+      <component
+        v-if="menuLabel"
+        :is="'button'"
+        class="icon-btn page-menu"
+        :aria-label="menuLabel"
+        :disabled="menuDisabled"
+        @click="emit('menu')"
+      />
+    </view>
   </header>
 </template>
 
@@ -22,31 +25,58 @@ const emit = defineEmits<{ back: []; menu: [] }>()
 .editor-header {
   position: relative;
   display: grid;
-  place-items: center;
-  height: calc(68px + env(safe-area-inset-top, 0px));
+  grid-template-columns: 44px 1fr auto;
+  align-items: center;
+  min-height: calc(60px + env(safe-area-inset-top, 0px));
   padding-top: env(safe-area-inset-top, 0px);
   box-sizing: border-box;
 }
 
 .editor-header h1 {
-  margin: 0;
-  font: 600 24px/1.2 var(--font-display);
-}
-
-.back, .page-menu {
   position: absolute;
-  bottom: 12px;
-  width: 44px;
-  height: 44px;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  margin: 0;
   color: var(--ink);
-  cursor: pointer;
+  font: 600 18px/1.25 var(--font-display);
+  letter-spacing: -0.02em;
+  pointer-events: none;
+  white-space: nowrap;
 }
 
-.back { left: -6px; }
-.page-menu { right: -6px; }
+.right-actions {
+  grid-column: 3;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.icon-btn {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-out), background-color 0.16s ease, opacity 0.16s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.icon-btn:active:not(:disabled) {
+  transform: scale(0.93);
+  background: var(--canvas);
+}
+
+.icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 
 .page-menu::before {
   display: block;
@@ -55,16 +85,17 @@ const emit = defineEmits<{ back: []; menu: [] }>()
   margin: auto;
   border-radius: 50%;
   background: currentColor;
-  box-shadow: -6px 0 currentColor, 6px 0 currentColor;
+  box-shadow: -5.5px 0 currentColor, 5.5px 0 currentColor;
   content: "";
 }
 
 .back::before {
   position: absolute;
   inset: 0;
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   margin: auto;
+  transform: translateX(-1px);
   background: currentColor;
   -webkit-mask: url('../static/chevron-left.svg') center / contain no-repeat;
   mask: url('../static/chevron-left.svg') center / contain no-repeat;

@@ -5,30 +5,74 @@
         <text class="catalog-wordmark">Wearly</text>
         <h1 class="catalog-heading">衣橱</h1>
       </view>
-      <component :is="'button'" class="add-item" aria-label="录入单品" @click="onAdd">
+      <component :is="'button'" class="catalog-action header-pill" @click="onAdd">
         <image class="action-icon" src="/static/plus.svg" mode="aspectFit" aria-hidden="true" />
+        录入单品
       </component>
     </header>
+
     <view class="filter-bar">
-      <CategoryTabs v-model="filter" />
+      <CategoryTabs v-model="filter" :counts="categoryCounts" />
     </view>
 
     <EmptyState v-if="loadFailed" class="body" text="衣橱加载失败。" action="重试" @action="load" />
-    <SkeletonGrid v-else-if="items === null" class="body" />
+    <SkeletonGrid v-else-if="items === null" class="body" :columns="columns" :count="columns === 3 ? 9 : 6" />
 
     <EmptyState
       v-else-if="items.length === 0"
       class="body"
-      text="还没有衣服。&#10;拍一件试试。"
-      action="拍第一件衣服"
+      text="还没有衣服。&#10;拍一件试试，AI 会自动去背景。"
+      action="录入第一件衣服"
       @action="onAdd"
     />
 
-    <view v-else-if="visibleItems.length === 0" class="body">
-      <text class="t-label">这个品类还没有衣服。</text>
-    </view>
+    <template v-else>
+      <view class="meta-bar">
+        <text class="meta-count">
+          {{ activeFilterLabel }} · {{ visibleItems.length }} 件
+        </text>
+        <view class="density-toggle" role="group" aria-label="视图列数">
+          <component
+            :is="'button'"
+            class="density-btn"
+            :class="{ on: columns === 3 }"
+            aria-label="三列视图"
+            :aria-pressed="columns === 3"
+            @click="columns = 3"
+          >
+            <image class="density-icon" src="/static/grid-3.svg" mode="aspectFit" aria-hidden="true" />
+          </component>
+          <component
+            :is="'button'"
+            class="density-btn"
+            :class="{ on: columns === 2 }"
+            aria-label="两列视图"
+            :aria-pressed="columns === 2"
+            @click="columns = 2"
+          >
+            <image class="density-icon" src="/static/grid-2.svg" mode="aspectFit" aria-hidden="true" />
+          </component>
+        </view>
+      </view>
 
-    <ItemGrid v-else class="body" :items="visibleItems" @select="onSelect" />
+      <EmptyState
+        v-if="visibleItems.length === 0"
+        class="body"
+        :text="`${activeFilterLabel}品类还没有单品。`"
+        action="录入一件"
+        ghost
+        @action="onAdd"
+      />
+
+      <ItemGrid
+        v-else
+        class="body"
+        :items="visibleItems"
+        :columns="columns"
+        :show-labels="columns === 2"
+        @select="onSelect"
+      />
+    </template>
   </view>
 </template>
 
@@ -40,19 +84,34 @@ import ItemGrid from '@/components/ItemGrid.vue'
 import SkeletonGrid from '@/components/SkeletonGrid.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { listItems } from '@/api/items'
+import { CATEGORIES, categoryLabel } from '@/domain/categories'
 import { pickGarmentPhoto } from '@/domain/pickGarmentPhoto'
 import { useCutoutPolling } from '@/domain/useCutoutPolling'
 import type { Item } from '@/domain/types'
 
 const filter = ref<CategoryFilter>('all')
-/** null 表示还没加载完，渲染骨架屏 */
+const columns = ref<2 | 3>(3)
 const items = ref<Item[] | null>(null)
 const loadFailed = ref(false)
+
+const categoryCounts = computed<Partial<Record<CategoryFilter, number>>>(() => {
+  if (!items.value) return {}
+  const map: Partial<Record<CategoryFilter, number>> = { all: items.value.length }
+  for (const def of CATEGORIES) map[def.key] = 0
+  for (const item of items.value) {
+    map[item.category] = (map[item.category] ?? 0) + 1
+  }
+  return map
+})
 
 const visibleItems = computed(() => {
   const all = items.value ?? []
   return filter.value === 'all' ? all : all.filter((item) => item.category === filter.value)
 })
+
+const activeFilterLabel = computed(() =>
+  filter.value === 'all' ? '全部单品' : categoryLabel(filter.value)
+)
 
 async function load() {
   loadFailed.value = false
@@ -87,34 +146,67 @@ function onAdd() {
 </script>
 
 <style lang="scss" scoped>
-.catalog-header {
-  align-items: center;
-  padding-bottom: var(--sp-2);
-  border-bottom: 0;
-}
-
-.add-item {
-  display: grid;
-  place-items: center;
-  flex: 0 0 44px;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  background: transparent;
-  cursor: pointer;
-}
-
-.add-item .action-icon { filter: brightness(0); }
-
 .filter-bar {
   position: sticky;
   top: var(--window-top, 0px);
   z-index: 5;
   margin-inline: calc(-1 * var(--gutter));
-  padding: 0 var(--gutter);
-  background: var(--bg);
+  padding: 2px var(--gutter) 6px;
+  background: var(--glass);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
 }
-.body { padding: var(--sp-2) 0 var(--sp-8); }
+
+.meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 2px 10px;
+}
+
+.meta-count {
+  color: var(--ink-3);
+  font-size: var(--fs-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.density-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--canvas);
+}
+
+.density-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  opacity: 0.45;
+  cursor: pointer;
+  transition: background-color 0.18s ease, opacity 0.18s ease, box-shadow 0.18s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.density-btn.on {
+  background: var(--surface);
+  opacity: 1;
+  box-shadow: var(--shadow-xs);
+}
+
+.density-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.body {
+  padding: 2px 0 var(--sp-8);
+}
 </style>

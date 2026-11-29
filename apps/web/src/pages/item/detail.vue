@@ -7,29 +7,75 @@
       @back="goBack"
       @menu="openMenu"
     />
+
     <template v-if="item">
       <view class="hero" :class="{ 'garment-surface': item.cutoutUri }">
-        <GarmentImage :item="item" />
+        <view class="hero-pad">
+          <GarmentImage :item="item" />
+        </view>
         <CutoutProgress v-if="replacing || retrying || item.cutoutStatus === 'pending'" />
+        <view v-if="item.archived" class="archived-pill">已移出衣橱</view>
       </view>
 
-      <component :is="'button'" class="category-row" @click="changeCategory">
-        <span>品类</span>
-        <span class="value">{{ categoryLabel(item.category) }}</span>
-      </component>
+      <view class="action-row">
+        <component
+          v-if="!item.archived"
+          :is="'button'"
+          class="catalog-action primary-cta"
+          :disabled="replacing"
+          @click="styleWithItem"
+        >
+          <image class="action-icon" src="/static/sparkles.svg" mode="aspectFit" aria-hidden="true" />
+          用这件搭配
+        </component>
+        <component
+          :is="'button'"
+          class="secondary-cta"
+          :class="{ full: item.archived }"
+          :disabled="replacing"
+          @click="changePhoto"
+        >
+          <image class="secondary-icon" src="/static/camera.svg" mode="aspectFit" aria-hidden="true" />
+          {{ replacing ? '正在换照…' : '换照片' }}
+        </component>
+      </view>
 
-      <p v-if="usedIn.length" class="t-label used">用在 {{ usedIn.length }} 套搭配里</p>
+      <view class="info-card">
+        <component :is="'button'" class="info-row" @click="changeCategory">
+          <span class="info-label">品类</span>
+          <span class="info-value">{{ categoryLabel(item.category) }}</span>
+        </component>
+        <component
+          v-if="item.canRetryCutout"
+          :is="'button'"
+          class="info-row retry-row"
+          :disabled="retrying || replacing || item.cutoutStatus === 'pending'"
+          @click="retryCutout"
+        >
+          <span class="info-label">背景处理</span>
+          <span class="info-value accent">{{ retrying ? '正在重新去背景…' : '重新去背景' }}</span>
+        </component>
+      </view>
 
-      <component :is="'button'" class="catalog-action change-photo" :disabled="replacing" @click="changePhoto">
-        {{ replacing ? '正在换照片' : '换一张照片' }}
-      </component>
-      <component
-        v-if="item.canRetryCutout"
-        :is="'button'"
-        class="retry-cutout"
-        :disabled="retrying || replacing || item.cutoutStatus === 'pending'"
-        @click="retryCutout"
-      >重新去背景</component>
+      <section class="linked-section" aria-labelledby="linked-outfits-heading">
+        <view class="section-head">
+          <h2 id="linked-outfits-heading">关联搭配</h2>
+          <text class="section-count">{{ usedInRows.length }} 套</text>
+        </view>
+
+        <view v-if="usedInRows.length" class="linked-grid">
+          <OutfitCard
+            v-for="row in usedInRows"
+            :key="row.outfit.id"
+            :items="row.items"
+            :favorite="row.outfit.favorite"
+            @select="openOutfit(row.outfit.id)"
+          />
+        </view>
+        <view v-else class="linked-empty">
+          <text class="t-label">还没有包含这件单品的搭配</text>
+        </view>
+      </section>
     </template>
 
     <CatalogPopup
@@ -51,6 +97,7 @@
         >{{ def.label }}</component>
       </div>
       <div v-else-if="panel === 'menu'" class="popup-choices">
+        <component :is="'button'" class="popup-choice" @click="panel = 'category'">修改品类</component>
         <component :is="'button'" class="popup-choice destructive" @click="panel = 'archive'">移出衣橱</component>
       </div>
     </CatalogPopup>
@@ -60,7 +107,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
-import { getItem, replaceItemPhoto, retryItemCutout, updateItem } from '@/api/items'
+import { getItem, listItems, replaceItemPhoto, retryItemCutout, updateItem } from '@/api/items'
 import { listOutfits } from '@/api/outfits'
 import { CATEGORIES, categoryLabel } from '@/domain/categories'
 import { waitForMinimumCutoutProgress } from '@/domain/cutoutProgress'
@@ -69,6 +116,7 @@ import CatalogPopup from '@/components/CatalogPopup.vue'
 import CatalogPageHeader from '@/components/CatalogPageHeader.vue'
 import CutoutProgress from '@/components/CutoutProgress.vue'
 import GarmentImage from '@/components/GarmentImage.vue'
+import OutfitCard from '@/components/OutfitCard.vue'
 import type { Category, Item, Outfit } from '@/domain/types'
 
 const id = ref('')
@@ -76,9 +124,19 @@ const item = ref<Item | null>(null)
 const replacing = ref(false)
 const retrying = ref(false)
 const usedIn = ref<Outfit[]>([])
+const itemsById = ref(new Map<string, Item>())
 const popupOpen = ref(false)
 const panel = ref<'menu' | 'category' | 'archive'>('category')
 const archiving = ref(false)
+
+const usedInRows = computed(() =>
+  usedIn.value.map((outfit) => ({
+    outfit,
+    items: outfit.itemIds
+      .map((itemId) => itemsById.value.get(itemId))
+      .filter((entry): entry is Item => Boolean(entry)),
+  }))
+)
 
 const archiveMessage = computed(() => usedIn.value.length
   ? `这件衣服用在 ${usedIn.value.length} 套搭配里，移出后仍会显示在那些搭配中。`
@@ -102,12 +160,17 @@ async function load() {
     return
   }
   try {
-    const [found, outfits] = await Promise.all([getItem(id.value), listOutfits()])
+    const [found, outfits, allItems] = await Promise.all([
+      getItem(id.value),
+      listOutfits(),
+      listItems({ includeArchived: true }),
+    ])
     if (!found) {
       goBack()
       return
     }
     item.value = found
+    itemsById.value = new Map(allItems.map((entry) => [entry.id, entry]))
     usedIn.value = outfits.filter((o) => o.itemIds.includes(found.id))
   } catch {
     uni.showToast({ title: '单品加载失败，请重试', icon: 'none' })
@@ -121,6 +184,15 @@ function goBack() {
   } else {
     uni.switchTab({ url: '/pages/wardrobe/index' })
   }
+}
+
+function styleWithItem() {
+  if (!item.value) return
+  uni.navigateTo({ url: `/pages/outfits/create?itemId=${item.value.id}` })
+}
+
+function openOutfit(outfitId: string) {
+  uni.navigateTo({ url: `/pages/outfits/detail?id=${outfitId}` })
 }
 
 function openMenu() {
@@ -197,72 +269,192 @@ async function archive() {
   }
 }
 </script>
+
 <style lang="scss" scoped>
 .item-page {
-  max-width: 520px;
-  padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  max-width: 540px;
+  padding-bottom: calc(36px + env(safe-area-inset-bottom, 0px));
 }
 
 .hero {
   position: relative;
+  width: 100%;
   aspect-ratio: 1;
-  max-height: 52svh;
-  padding: clamp(8px, 3vw, 16px);
-  border-radius: 12px;
+  max-height: 46svh;
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
   background-color: var(--canvas);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
 }
 
-.category-row {
+.hero-pad {
+  position: absolute;
+  inset: 9%;
+}
+
+.archived-pill {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  padding: 5px 12px;
+  border-radius: var(--r-pill);
+  background: rgba(24, 24, 27, 0.76);
+  color: var(--on-brand);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.action-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: var(--sp-4);
+}
+
+.primary-cta {
+  flex: 1.35;
+  min-height: 48px;
+}
+
+.secondary-cta {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink);
+  font: 500 var(--fs-action)/1 var(--font-display);
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-out), background-color 0.16s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.secondary-cta.full {
+  flex: 1;
+}
+
+.secondary-cta:active:not(:disabled) {
+  transform: scale(0.97);
+  background: var(--canvas);
+}
+
+.secondary-cta:disabled,
+.primary-cta:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.secondary-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.info-card {
+  margin-top: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow: var(--shadow-xs);
+}
+
+.info-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   width: 100%;
   min-height: 52px;
-  margin-top: var(--sp-4);
-  padding: 0 var(--sp-1);
+  padding: 0 16px;
   border: 0;
-  border-bottom: 1px solid var(--line);
   background: transparent;
   color: var(--ink);
   font: inherit;
   cursor: pointer;
+  transition: background-color 0.15s ease;
 }
 
-.value {
+.info-row:active:not(:disabled) {
+  background: var(--bg);
+}
+
+.retry-row {
+  border-top: 1px solid var(--line);
+}
+
+.info-row:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.info-label {
+  font-size: var(--fs-body);
+  font-weight: 500;
+}
+
+.info-value {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-2);
+  gap: 8px;
   color: var(--ink-2);
+  font-size: var(--fs-action);
 }
 
-.value::after {
-  width: 7px;
-  height: 7px;
-  margin-right: 3px;
+.info-value.accent {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.info-value::after {
+  width: 6px;
+  height: 6px;
   border: solid currentColor;
-  border-width: 1px 1px 0 0;
+  border-width: 1.5px 1.5px 0 0;
   transform: rotate(45deg);
+  opacity: 0.55;
   content: "";
 }
 
-.used { margin: var(--sp-3) var(--sp-1) 0; }
-
-.change-photo {
-  width: 100%;
+.linked-section {
   margin-top: var(--sp-6);
 }
 
-.change-photo:disabled { opacity: .55; cursor: default; }
-.retry-cutout {
-  width: 100%;
-  min-height: 44px;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: .22em;
-  cursor: pointer;
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: var(--sp-3);
 }
-.retry-cutout:disabled { opacity: .55; cursor: default; }
+
+.section-head h2 {
+  margin: 0;
+  font: 600 16px/1.3 var(--font-display);
+  letter-spacing: -0.015em;
+}
+
+.section-count {
+  color: var(--ink-3);
+  font-size: var(--fs-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.linked-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.linked-empty {
+  padding: var(--sp-5);
+  border: 1px dashed var(--line-strong);
+  border-radius: 18px;
+  text-align: center;
+}
 </style>

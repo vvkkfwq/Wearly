@@ -8,7 +8,6 @@
       mode="aspectFit"
       @error="failed = true"
     />
-    <!-- 图挂了至少还知道这格是什么，比一个空白格子有用 -->
     <text v-else class="fallback">{{ categoryLabel(item.category) }}</text>
   </view>
 </template>
@@ -39,7 +38,9 @@ watch(() => displayUri(props.item), () => { failed.value = false })
   height: 100%;
 }
 
-.cutout { filter: drop-shadow(1px 3px 2px rgb(53 40 25 / 18%)); }
+.cutout {
+  filter: drop-shadow(0 6px 12px rgba(24, 24, 27, 0.10)) drop-shadow(0 1px 2px rgba(24, 24, 27, 0.06));
+}
 
 .fallback {
   font-size: var(--fs-label);

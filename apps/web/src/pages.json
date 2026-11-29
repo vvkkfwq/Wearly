@@ -20,6 +20,13 @@
       }
     },
     {
+      "path": "pages/outfits/detail",
+      "style": {
+        "navigationBarTitleText": "搭配详情",
+        "navigationStyle": "custom"
+      }
+    },
+    {
       "path": "pages/item/detail",
       "style": {
         "navigationBarTitleText": "单品",
@@ -48,9 +55,9 @@
     }
   ],
   "tabBar": {
-    "color": "#62584A",
-    "selectedColor": "#454C2C",
-    "backgroundColor": "#F9F4EB",
+    "color": "#9A9895",
+    "selectedColor": "#18181B",
+    "backgroundColor": "#FAF9F6",
     "borderStyle": "white",
     "list": [
       {
@@ -70,7 +77,7 @@
   "globalStyle": {
     "navigationBarTextStyle": "black",
     "navigationBarTitleText": "Wearly",
-    "navigationBarBackgroundColor": "#F9F4EB",
-    "backgroundColor": "#F7F2E9"
+    "navigationBarBackgroundColor": "#FAF9F6",
+    "backgroundColor": "#FAF9F6"
   }
 }

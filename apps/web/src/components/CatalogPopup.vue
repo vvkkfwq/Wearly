@@ -1,10 +1,11 @@
 <template>
   <uni-popup ref="popup" :type="confirmLabel ? 'center' : 'bottom'" :safe-area="false"
-    :is-mask-click="!busy" mask-background-color="rgba(40, 32, 22, .36)" @change="onChange">
+    :is-mask-click="!busy" mask-background-color="rgba(24, 24, 27, 0.38)" @change="onChange">
     <section ref="panel" class="panel" :class="{ confirmation: confirmLabel }"
       role="dialog" aria-modal="true" :aria-label="title" :aria-busy="busy" tabindex="-1"
       @click.stop @touchstart.stop
       @keydown.tab="keepFocus" @keydown.esc.stop.prevent="dismiss" @keyup.esc.stop>
+      <div v-if="!confirmLabel" class="grabber" aria-hidden="true" />
       <header class="heading">
         <h2>{{ title }}</h2>
         <component v-if="!confirmLabel" :is="'button'" class="close" aria-label="关闭" @click="dismiss" />
@@ -96,42 +97,52 @@ function keepFocus(event: KeyboardEvent) {
   margin-inline: auto;
   overflow: auto;
   box-sizing: border-box;
-  padding: 14px 20px calc(20px + env(safe-area-inset-bottom, 0px));
-  border-radius: 16px 16px 0 0;
-  background: var(--bg);
+  padding: 10px 20px calc(24px + env(safe-area-inset-bottom, 0px));
+  border-radius: 24px 24px 0 0;
+  background: var(--surface);
   color: var(--ink);
+  box-shadow: var(--shadow-float);
   overscroll-behavior: contain;
 }
 
 .panel:focus { outline: none; }
 
+.grabber {
+  width: 36px;
+  height: 4px;
+  margin: 0 auto 10px;
+  border-radius: var(--r-pill);
+  background: rgba(24, 24, 27, 0.14);
+}
+
 .confirmation {
-  width: min(calc(100vw - 32px), 376px);
-  padding: 20px;
-  border-radius: 14px;
+  width: min(calc(100vw - 32px), 360px);
+  padding: 22px;
+  border-radius: 22px;
 }
 
 .heading {
   display: flex;
-  min-height: 44px;
+  min-height: 40px;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  margin-bottom: var(--sp-2);
+  margin-bottom: var(--sp-3);
 }
 
 .heading h2 {
   margin: 0;
-  font: 600 21px/1.25 var(--font-display);
+  font: 600 var(--fs-title)/1.25 var(--font-display);
+  letter-spacing: -0.02em;
 }
 
 .close {
   position: relative;
-  width: 44px;
-  height: 44px;
+  width: 34px;
+  height: 34px;
   border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
+  border-radius: var(--r-pill);
+  background: var(--canvas);
   color: var(--ink-2);
   cursor: pointer;
 }
@@ -139,9 +150,10 @@ function keepFocus(event: KeyboardEvent) {
 .close::before, .close::after {
   position: absolute;
   top: 50%;
-  left: calc(50% - 7px);
-  width: 14px;
-  height: 1px;
+  left: calc(50% - 6px);
+  width: 12px;
+  height: 1.5px;
+  border-radius: 2px;
   transform: rotate(45deg);
   background: currentColor;
   content: "";
@@ -159,34 +171,41 @@ function keepFocus(event: KeyboardEvent) {
 .confirm-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--sp-2);
+  gap: 10px;
 }
 
 .cancel {
-  border: 1px solid var(--line);
-  background: transparent;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
   color: var(--ink);
+  box-shadow: none;
 }
 
 .danger {
-  background: #833F35;
+  background: var(--accent);
   color: var(--on-brand);
+  box-shadow: none;
 }
 
 .confirm-actions button:disabled { opacity: .55; }
 
-:deep(.popup-choices) { display: grid; gap: var(--sp-2); }
+:deep(.popup-choices) { display: grid; gap: 10px; }
 :deep(.popup-choices.categories) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 :deep(.popup-choice) {
   min-height: 48px;
-  padding: 0 var(--sp-3);
+  padding: 0 var(--sp-4);
   border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--selector-bg);
+  border-radius: 14px;
+  background: var(--bg);
   color: var(--ink);
   font: 500 var(--fs-body)/1.3 var(--font-display);
   cursor: pointer;
+  transition: transform 0.15s var(--ease-out), background-color 0.15s ease, border-color 0.15s ease;
+}
+
+:deep(.popup-choice:active) {
+  transform: scale(0.98);
 }
 
 :deep(.popup-choice[aria-pressed='true']) {
@@ -195,5 +214,9 @@ function keepFocus(event: KeyboardEvent) {
   color: var(--on-brand);
 }
 
-:deep(.popup-choice.destructive) { color: #833F35; }
+:deep(.popup-choice.destructive) {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+}
 </style>

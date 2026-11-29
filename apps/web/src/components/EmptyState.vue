@@ -12,40 +12,48 @@ const emit = defineEmits<{ action: [] }>()
 </script>
 
 <style lang="scss" scoped>
-/* 空状态是一句话加一个按钮。不要插画，不要引导页 */
 .empty {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 14px;
-  min-height: 320px;
-  padding: 0 var(--sp-6);
+  gap: 18px;
+  min-height: 340px;
+  padding: var(--sp-6);
   text-align: center;
 }
 
 .text {
-  font-size: var(--fs-action);
+  max-width: 260px;
+  font-size: var(--fs-body);
   color: var(--ink-2);
-  line-height: 1.6;
+  line-height: 1.65;
   white-space: pre-line;
 }
 
 .btn {
   min-height: 44px;
-  padding: 0 22px;
-  border-radius: var(--r-sm);
+  padding: 0 24px;
+  border-radius: var(--r-pill);
   border: none;
   background: var(--brand);
   color: var(--on-brand);
   font-size: var(--fs-action);
   font-weight: 500;
   line-height: 44px;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-out);
+
+  &:active {
+    transform: scale(0.97);
+  }
 
   &.ghost {
-    background: transparent;
+    background: var(--surface);
     color: var(--ink);
-    border: 1px solid var(--line);
+    border: 1px solid var(--line-strong);
+    box-shadow: var(--shadow-xs);
   }
 
   &::after { border: none; }

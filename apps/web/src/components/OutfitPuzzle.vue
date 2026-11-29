@@ -25,7 +25,7 @@ import type { Item } from '@/domain/types'
 
 const props = defineProps<{ items: Item[]; dense?: boolean }>()
 
-// 包先于鞋，保持 A 稿中的横向顺序。
+// 包先于鞋，保持横向构图平衡
 const lowerOrder = ['bag', 'shoes', 'accessory']
 
 const layout = computed(() => {
@@ -94,11 +94,14 @@ const layout = computed(() => {
   position: absolute;
   right: 2%;
   bottom: 4%;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--ink);
   font-size: var(--fs-tab);
+  font-weight: 600;
   line-height: 1;
-  color: var(--ink-2);
-  background: var(--bg);
-  border-radius: 999px;
-  padding: 2px 5px;
+  box-shadow: var(--shadow-xs);
 }
 </style>

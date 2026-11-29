@@ -3,10 +3,6 @@ export default {}
 </script>
 
 <style lang="scss">
-/*
- * uni-app 不给自定义样式做 box-sizing 重置，组件默认是 content-box：
- * 一个 width 撑满的容器再加 padding 就会超出视口，页面横向滚动。
- */
 uni-view,
 uni-scroll-view,
 uni-swiper,
@@ -19,18 +15,12 @@ uni-text {
   box-sizing: border-box;
 }
 
-/*
- * 滚动保持在文档层，这是 uni-app H5 的默认行为，不要改成内部容器滚动：
- * 下拉刷新依赖页面级滚动，而内部容器在 iOS 上回弹时会把 sticky 元素一起拉走。
- *
- * 只把滚动条藏掉——移动端系统的滚动条本来就是浮动的，滚动时才闪现、停下就消失，
- * 桌面浏览器却把它画成一根常驻的灰条，还会压在吸顶的品类栏上。
- */
 html,
 body,
 page {
   scrollbar-width: none;
   -ms-overflow-style: none;
+  background: var(--bg);
 }
 
 html::-webkit-scrollbar,
@@ -46,21 +36,32 @@ page {
   font-size: var(--fs-body);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* 只有五档字号，靠字重和颜色建立层级 */
-.t-title  { font-size: var(--fs-title);  font-weight: 600; line-height: 1.3; }
+/* H5 底部原生 tabBar 细节美化 */
+.uni-tabbar {
+  background: rgba(250, 249, 246, 0.92) !important;
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+
+.uni-tabbar-border {
+  background-color: rgba(24, 24, 27, 0.07) !important;
+}
+
+.t-title  { font-size: var(--fs-title);  font-weight: 600; line-height: 1.3; letter-spacing: -0.02em; }
 .t-body   { font-size: var(--fs-body);   font-weight: 400; }
 .t-action { font-size: var(--fs-action); font-weight: 500; }
 .t-label  { font-size: var(--fs-label);  font-weight: 400; color: var(--ink-2); }
-.t-tab    { font-size: var(--fs-tab);    font-weight: 400; }
+.t-tab    { font-size: var(--fs-tab);    font-weight: 500; }
 
 .page-body { padding: var(--sp-4); }
 
+/* 影棚柔光浅石膏底，确保浅色与大地色衣物均有清晰边界 */
 .garment-surface {
   background-color: var(--canvas);
-  background-image: linear-gradient(rgb(210 195 175 / 35%), rgb(210 195 175 / 35%)), url('./static/linen.webp');
-  background-size: auto, 320px 320px;
+  background-image: radial-gradient(circle at 50% 32%, #F7F6F2 0%, #EFECE6 100%);
 }
 
 .catalog-page {
@@ -71,52 +72,76 @@ page {
 
 .catalog-header {
   display: flex;
-  align-items: end;
+  align-items: flex-end;
   justify-content: space-between;
   gap: var(--sp-3);
   padding: calc(18px + env(safe-area-inset-top, 0px)) 0 14px;
-  border-bottom: 1px solid var(--line);
 }
 
 .catalog-wordmark {
   display: block;
-  margin-bottom: 9px;
-  font: 600 17px/1.2 Georgia, serif;
+  margin-bottom: 4px;
+  color: var(--ink-3);
+  font: 500 13px/1.2 var(--font-serif);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
 }
 
 .catalog-heading {
   margin: 0;
   color: var(--ink);
-  font: 600 32px/1.16 var(--font-display);
+  font: 600 30px/1.15 var(--font-display);
+  letter-spacing: -0.03em;
 }
 
 .catalog-action,
 .text-action {
   min-height: 44px;
   border: 0;
-  border-radius: var(--r-sm);
-  padding: 0 14px;
-  font: 500 var(--fs-action)/1.3 #{$font-stack};
+  border-radius: var(--r-pill);
+  padding: 0 18px;
+  font: 500 var(--fs-action)/1.2 #{$font-stack};
   cursor: pointer;
+  transition: transform 0.18s var(--ease-out), background-color 0.18s ease, opacity 0.18s ease, box-shadow 0.18s ease;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .catalog-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 6px;
   flex: 0 0 auto;
   background: var(--brand);
   color: var(--on-brand);
+  box-shadow: var(--shadow-sm);
 }
 
-.action-icon { width: 17px; height: 17px; }
+.catalog-action:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.catalog-action.header-pill {
+  min-height: 38px;
+  padding: 0 15px;
+  font-size: 13px;
+}
+
+.action-icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+}
 
 .text-action {
-  padding-inline: 8px;
+  min-height: 36px;
+  padding: 0 10px;
   background: transparent;
-  color: var(--ink);
+  color: var(--ink-2);
+}
 
+.text-action:active:not(:disabled) {
+  opacity: 0.65;
 }
 
 button:focus-visible {

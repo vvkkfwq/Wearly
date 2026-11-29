@@ -1,7 +1,11 @@
 <template>
   <div class="cutout-progress">
-    <div class="sweep" aria-hidden="true" />
-    <span class="label" role="status">正在去背景</span>
+    <div class="veil" aria-hidden="true" />
+    <div class="scan-line" aria-hidden="true" />
+    <span class="badge" role="status">
+      <span class="dot" aria-hidden="true" />
+      AI 正在去背景
+    </span>
   </div>
 </template>
 
@@ -13,27 +17,67 @@
   border-radius: inherit;
   pointer-events: none;
 }
-.sweep {
+
+.veil {
   position: absolute;
   inset: 0;
-  background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 55%) 50%, transparent 70%);
-  animation: sweep 1.4s linear infinite;
+  background: linear-gradient(180deg, rgba(250, 249, 246, 0.18), rgba(24, 24, 27, 0.10));
 }
-.label {
+
+.scan-line {
   position: absolute;
-  right: var(--sp-2);
-  bottom: var(--sp-2);
-  padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--r-card);
-  background: var(--bg);
-  color: var(--ink);
-  font: 500 var(--fs-label)/1.4 var(--font-display);
+  inset-inline: 0;
+  top: 0;
+  height: 36%;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.48) 88%,
+    rgba(255, 255, 255, 0.92) 98%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: ai-scan 1.8s var(--ease-out) infinite;
 }
-@keyframes sweep {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(100%); }
+
+.badge {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  border-radius: var(--r-pill);
+  background: rgba(24, 24, 27, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--on-brand);
+  font: 500 12px/1.2 var(--font-display);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #FAF9F6;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes ai-scan {
+  0% { transform: translateY(-100%); }
+  100% { transform: translateY(310%); }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .sweep { display: none; }
+  .scan-line,
+  .dot { animation: none; }
 }
 </style>
