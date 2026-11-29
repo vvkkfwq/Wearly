@@ -1,6 +1,13 @@
 {$WEARLY_DOMAIN} {
 	route {
-		@icons path /static/wearly-icon.svg /static/wearly-touch-icon.png
+		@touch_icons path /apple-touch-icon.png /apple-touch-icon-precomposed.png /apple-touch-icon-180x180.png /apple-touch-icon-180x180-precomposed.png
+		handle @touch_icons {
+			root * /srv/wearly/h5
+			rewrite * /apple-touch-icon.png
+			file_server
+		}
+
+		@icons path /manifest.webmanifest /icon-512.png /static/wearly-icon.svg /static/wearly-touch-icon.png
 		handle @icons {
 			root * /srv/wearly/h5
 			file_server
