@@ -35,6 +35,8 @@ test('导入保留编辑和删除，快照还原按既定顺序关联的照片',
     assert.deepEqual(outfits.map(({ id, favorite }) => [
       id, members.all(String(id)).map(({ item_id }) => item_id), Boolean(favorite),
     ]), manifest.outfits)
+    const tags = db.prepare('SELECT id, name FROM tags ORDER BY created_at').all()
+    assert.deepEqual(tags.map(({ id, name }) => [id, name]), manifest.tags)
     db.exec("UPDATE items SET archived = 1, category = 'outer' WHERE id = 't2'")
     db.exec("UPDATE outfits SET favorite = 0 WHERE id = 'f1'")
     db.exec("DELETE FROM outfits WHERE id = 'f6'")
@@ -77,7 +79,7 @@ test('生产迁移需要显式独立目录，生产库与演示库互拒', (t) =
   const { database } = prepareProductionDirectory(production)
   const db = openDatabase(database, 'production')
   try {
-    for (const table of ['items', 'outfits', 'outfit_items', 'wardrobes']) {
+    for (const table of ['items', 'outfits', 'outfit_items', 'wardrobes', 'tags', 'item_tags', 'outfit_tags']) {
       assert.equal(db.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count, 0)
     }
   } finally {
@@ -87,4 +89,34 @@ test('生产迁移需要显式独立目录，生产库与演示库互拒', (t) =
   const demo = join(root, 'demo')
   seedDemo(demo)
   assert.throws(() => openDatabase(join(demo, DB_FILENAME), 'production'), /environment mismatch/)
+})
+
+test('未导入演示库里已有同名标签时，首次导入复用该标签且不触发外键错误', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'wearly-seed-existing-tag-'))
+  t.after(() => rmSync(root, { force: true, recursive: true }))
+  const demo = join(root, 'demo')
+  mkdirSync(demo)
+  const db = openDatabase(join(demo, DB_FILENAME), 'demo')
+  try {
+    db.prepare(
+      "INSERT INTO tags (id, wardrobe_id, name, name_norm, created_at) VALUES ('custom-commute', 'local', '通勤', '通勤', 1)",
+    ).run()
+  } finally {
+    db.close()
+  }
+
+  assert.equal(seedDemo(demo), true)
+  const seeded = openDatabase(join(demo, DB_FILENAME), 'demo')
+  try {
+    const linked = seeded.prepare(
+      "SELECT count(*) AS count FROM item_tags WHERE wardrobe_id = 'local' AND tag_id = 'custom-commute'",
+    ).get()?.count
+    assert.ok(typeof linked === 'number' && linked > 0)
+    const outfitLinked = seeded.prepare(
+      "SELECT count(*) AS count FROM outfit_tags WHERE wardrobe_id = 'local' AND tag_id = 'custom-commute'",
+    ).get()?.count
+    assert.ok(typeof outfitLinked === 'number' && outfitLinked > 0)
+  } finally {
+    seeded.close()
+  }
 })

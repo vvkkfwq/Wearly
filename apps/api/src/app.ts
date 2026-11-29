@@ -4,14 +4,15 @@ import type { DatabaseSync } from 'node:sqlite'
 import express, { type ErrorRequestHandler, type RequestHandler, type Response } from 'express'
 import multer from 'multer'
 import { createCutoutWorker } from './cutouts.ts'
-import { LOCAL_WARDROBE_ID } from './db.ts'
+import { LOCAL_WARDROBE_ID, transaction } from './db.ts'
 import { registerOutfits } from './outfits.ts'
 import { saveCutout } from './photos.ts'
+import { createTagStore, registerTags, validTagIds } from './tags.ts'
 
 const CATEGORIES = new Set(['top', 'bottom', 'dress', 'outer', 'shoes', 'bag', 'accessory'])
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024
 const upload = multer({
-  limits: { fileSize: MAX_PHOTO_BYTES, files: 1, fields: 1, fieldSize: 32 },
+  limits: { fileSize: MAX_PHOTO_BYTES, files: 1, fields: 2, fieldSize: 4096 },
 }).single('photo')
 const parseUpload: RequestHandler = (req, res, next) => {
   upload(req, res, (error: unknown) => {
@@ -55,6 +56,7 @@ export function createApp(
 ) {
   const app = express()
   const cutouts = createCutoutWorker(db, imageDirectory, cutoutUrl)
+  const tagStore = createTagStore(db)
 
   async function renderCutout(jpeg: Buffer, res: Response) {
     if (!cutoutUrl) {
@@ -92,6 +94,7 @@ export function createApp(
       canRetryCutout: canRetryCutout(item),
       archived: Boolean(item.archived),
       createdAt: item.created_at,
+      tagIds: tagStore.getItemTagIds(item.id),
     }
   }
   app.disable('x-powered-by')
@@ -186,28 +189,67 @@ export function createApp(
     if (typeof category !== 'string' || !CATEGORIES.has(category)) {
       return res.status(400).json({ error: 'invalid_category' })
     }
+    let tagIds: string[] | undefined
+    if (req.body?.tagIds !== undefined) {
+      if (typeof req.body.tagIds !== 'string') return res.status(400).json({ error: 'invalid_tag_ids' })
+      try {
+        const parsed: unknown = JSON.parse(req.body.tagIds)
+        if (!validTagIds(parsed)) return res.status(400).json({ error: 'invalid_tag_ids' })
+        tagIds = parsed
+      } catch {
+        return res.status(400).json({ error: 'invalid_tag_ids' })
+      }
+      if (!tagStore.tagsExist(tagIds)) return res.status(409).json({ error: 'tag_unavailable' })
+    }
     const webp = await renderCutout(req.file!.buffer, res)
     if (!webp) return
     const id = randomUUID()
-    const item = await saveCutout(imageDirectory, webp,
-      (key) => insertItem.get(id, LOCAL_WARDROBE_ID, category, key, key, Date.now()))
-    res.status(201).location(`/api/items/${id}`).json(itemResponse(item))
+    const tagUnavailable = new Error('Tag unavailable')
+    try {
+      const item = await saveCutout(imageDirectory, webp, (key) =>
+        transaction(db, () => {
+          if (tagIds && !tagStore.tagsExist(tagIds)) throw tagUnavailable
+          const created = insertItem.get(id, LOCAL_WARDROBE_ID, category, key, key, Date.now())
+          if (tagIds) tagStore.setItemTags(id, tagIds)
+          return created
+        }))
+      res.status(201).location(`/api/items/${id}`).json(itemResponse(item))
+    } catch (error) {
+      if (error !== tagUnavailable) throw error
+      res.status(409).json({ error: 'tag_unavailable' })
+    }
   })
 
   app.patch('/api/items/:id', (req, res) => {
-    const { category, archived } = req.body ?? {}
+    const { category, archived, tagIds } = req.body ?? {}
     if (category !== undefined && (typeof category !== 'string' || !CATEGORIES.has(category))) {
       return res.status(400).json({ error: 'invalid_category' })
     }
     if (archived !== undefined && typeof archived !== 'boolean') {
       return res.status(400).json({ error: 'invalid_archived' })
     }
-    if (category === undefined && archived === undefined) return res.status(400).json({ error: 'empty_patch' })
+    if (tagIds !== undefined && !validTagIds(tagIds)) {
+      return res.status(400).json({ error: 'invalid_tag_ids' })
+    }
+    if (category === undefined && archived === undefined && tagIds === undefined) {
+      return res.status(400).json({ error: 'empty_patch' })
+    }
 
-    const item = patchItem.get(category ?? null, archived === undefined ? null : Number(archived),
-      LOCAL_WARDROBE_ID, req.params.id)
-    if (!item) return res.status(404).json({ error: 'item_not_found' })
-    res.json(itemResponse(item))
+    const id = req.params.id
+    const result = transaction(db, () => {
+      const existing = findItem.get(LOCAL_WARDROBE_ID, id) as ItemRow | undefined
+      if (!existing) return { status: 404, error: 'item_not_found' } as const
+      if (tagIds !== undefined && !tagStore.tagsExist(tagIds)) {
+        return { status: 409, error: 'tag_unavailable' } as const
+      }
+      const next = (category === undefined && archived === undefined)
+        ? existing
+        : patchItem.get(category ?? null, archived === undefined ? null : Number(archived), LOCAL_WARDROBE_ID, id)
+      if (tagIds !== undefined) tagStore.setItemTags(id, tagIds)
+      return { item: itemResponse(next) } as const
+    })
+    if ('item' in result) return res.json(result.item)
+    res.status(result.status).json({ error: result.error })
   })
 
   app.put('/api/items/:id/photo', parseUpload, validatePhoto, async (req, res) => {
@@ -240,7 +282,8 @@ export function createApp(
     cutouts.wake()
   })
 
-  registerOutfits(app, db)
+  registerTags(app, db)
+  registerOutfits(app, db, tagStore)
 
   const handleError: ErrorRequestHandler = (error, _req, res, next) => {
     if (res.headersSent) {

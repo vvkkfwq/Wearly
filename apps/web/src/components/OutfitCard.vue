@@ -9,9 +9,6 @@
       <view class="puzzle-area">
         <OutfitPuzzle :items="items" dense />
       </view>
-      <view v-if="showCount" class="piece-pill">
-        <text>{{ items.length }} 件</text>
-      </view>
     </component>
 
     <component
@@ -44,12 +41,10 @@ withDefaults(defineProps<{
   items: Item[]
   favorite?: boolean
   canFavorite?: boolean
-  showCount?: boolean
   ariaLabel?: string
 }>(), {
   favorite: false,
   canFavorite: false,
-  showCount: true,
 })
 
 const emit = defineEmits<{ select: []; 'toggle-favorite': [] }>()
@@ -81,23 +76,7 @@ const emit = defineEmits<{ select: []; 'toggle-favorite': [] }>()
 
 .puzzle-area {
   position: absolute;
-  inset: 9% 8% 12%;
-}
-
-.piece-pill {
-  position: absolute;
-  left: 10px;
-  bottom: 10px;
-  padding: 3px 9px;
-  border-radius: var(--r-pill);
-  background: rgba(255, 255, 255, 0.78);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  color: var(--ink-2);
-  font-size: var(--fs-tab);
-  font-weight: 500;
-  line-height: 1.3;
-  letter-spacing: 0.01em;
+  inset: 9% 8%;
 }
 
 .fav-btn,

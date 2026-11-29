@@ -11,6 +11,16 @@ export type Category =
 /** 去背景的处理状态 */
 export type CutoutStatus = 'pending' | 'done' | 'failed'
 
+export interface Tag {
+  id: string
+  wardrobeId: string
+  name: string
+  createdAt: number
+  itemCount: number
+  archivedItemCount: number
+  outfitCount: number
+}
+
 export interface Item {
   id: string
   wardrobeId: string
@@ -24,6 +34,7 @@ export interface Item {
   /** 已移出衣橱。软删除——历史搭配仍完整展示 */
   archived: boolean
   createdAt: number
+  tagIds: string[]
 }
 
 export interface Outfit {
@@ -33,6 +44,7 @@ export interface Outfit {
   itemIds: string[]
   favorite: boolean
   createdAt: number
+  tagIds: string[]
 }
 
 /** 渲染单品时一律用这个，去背景未完成或失败时回落到原图 */

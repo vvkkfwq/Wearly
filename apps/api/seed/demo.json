@@ -37,5 +37,44 @@
     ["f4", ["o2", "t4", "b3", "s1"], false],
     ["f5", ["t7", "b1", "s3"], false],
     ["f6", ["o3", "t8", "t3", "b5", "s2", "g1", "a1"], true]
-  ]
+  ],
+  "tags": [
+    ["tag-commute", "通勤"],
+    ["tag-casual", "休闲"],
+    ["tag-fw", "秋冬"],
+    ["tag-ss", "春夏"],
+    ["tag-minimal", "极简"]
+  ],
+  "itemTags": {
+    "o1": ["tag-commute", "tag-fw"],
+    "o2": ["tag-commute", "tag-fw", "tag-minimal"],
+    "o3": ["tag-fw", "tag-minimal"],
+    "t1": ["tag-casual", "tag-ss"],
+    "t2": ["tag-commute", "tag-ss", "tag-minimal"],
+    "t3": ["tag-commute", "tag-fw"],
+    "t4": ["tag-commute", "tag-fw"],
+    "t7": ["tag-casual", "tag-ss"],
+    "t8": ["tag-fw", "tag-minimal"],
+    "b1": ["tag-casual", "tag-ss"],
+    "b2": ["tag-commute", "tag-minimal"],
+    "b3": ["tag-commute", "tag-fw"],
+    "b4": ["tag-commute", "tag-fw"],
+    "b5": ["tag-fw", "tag-minimal"],
+    "d1": ["tag-casual", "tag-ss"],
+    "s1": ["tag-commute", "tag-minimal"],
+    "s2": ["tag-casual", "tag-ss"],
+    "s3": ["tag-casual", "tag-fw"],
+    "g1": ["tag-commute", "tag-minimal"],
+    "g2": ["tag-commute", "tag-ss"],
+    "a1": ["tag-fw"],
+    "a2": ["tag-fw"]
+  },
+  "outfitTags": {
+    "f1": ["tag-commute", "tag-ss", "tag-minimal"],
+    "f2": ["tag-commute", "tag-fw"],
+    "f3": ["tag-casual", "tag-ss"],
+    "f4": ["tag-commute", "tag-fw"],
+    "f5": ["tag-casual", "tag-ss"],
+    "f6": ["tag-fw", "tag-minimal"]
+  }
 }

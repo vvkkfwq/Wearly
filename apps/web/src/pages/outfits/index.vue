@@ -46,20 +46,41 @@
           </component>
         </view>
 
-        <component
-          :is="'button'"
-          class="shuffle-btn"
-          :class="{ spinning }"
-          aria-label="随机排序搭配"
-          @click="shuffle"
-        >
-          <image class="shuffle-icon" src="/static/shuffle.svg" mode="aspectFit" aria-hidden="true" />
-          <span>换一批</span>
-        </component>
+        <view class="toolbar-actions">
+          <TagFilterButton
+            :count="selectedTagIds.length"
+            @click="tagPopupOpen = true"
+          />
+          <component
+            :is="'button'"
+            class="shuffle-btn"
+            :class="{ spinning }"
+            aria-label="随机排序搭配"
+            @click="shuffle"
+          >
+            <image class="shuffle-icon" src="/static/shuffle.svg" mode="aspectFit" aria-hidden="true" />
+            <span>换一批</span>
+          </component>
+        </view>
       </view>
 
+      <ActiveTagStrip
+        :selected-ids="selectedTagIds"
+        :tags="tags"
+        @remove="removeTagFilter"
+        @clear="selectedTagIds = []"
+      />
+
       <EmptyState
-        v-if="visibleRows.length === 0"
+        v-if="visibleRows.length === 0 && selectedTagIds.length > 0"
+        text="当前筛选下还没有搭配。"
+        action="清空标签筛选"
+        ghost
+        @action="selectedTagIds = []"
+      />
+
+      <EmptyState
+        v-else-if="visibleRows.length === 0"
         text="还没有收藏的搭配。&#10;点卡片右上角心形即可收藏。"
         action="查看全部搭配"
         ghost
@@ -79,22 +100,45 @@
         />
       </view>
     </template>
+
+    <TagFilterPopup
+      v-model:open="tagPopupOpen"
+      :tags="tags"
+      :selected-ids="selectedTagIds"
+      scope="outfits"
+      :load-failed="tagsFailed"
+      :match-count="countMatchingOutfits"
+      @apply="selectedTagIds = $event"
+      @tags-changed="refreshTags"
+      @tag-deleted="onTagDeleted"
+      @retry-tags="refreshTags"
+    />
   </view>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
+import ActiveTagStrip from '@/components/ActiveTagStrip.vue'
 import OutfitCard from '@/components/OutfitCard.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonCards from '@/components/SkeletonCards.vue'
+import TagFilterButton from '@/components/TagFilterButton.vue'
+import TagFilterPopup from '@/components/TagFilterPopup.vue'
 import { listItems } from '@/api/items'
 import { listOutfits, updateOutfit } from '@/api/outfits'
+import { listTags } from '@/api/tags'
 import { orderedOutfits, resetOrder } from '@/domain/outfitOrder'
-import type { Item, Outfit } from '@/domain/types'
+import { matchesAllTags } from '@/domain/tags'
+import type { Item, Outfit, Tag } from '@/domain/types'
 
 const outfits = ref<Outfit[] | null>(null)
 const itemsById = ref(new Map<string, Item>())
+const tags = ref<Tag[]>([])
+const tagsFailed = ref(false)
+let tagsVersion = 0
+const selectedTagIds = ref<string[]>([])
+const tagPopupOpen = ref(false)
 const itemCount = ref(0)
 const loadFailed = ref(false)
 const viewFilter = ref<'all' | 'favorites'>('all')
@@ -103,8 +147,12 @@ const pendingFavorites = new Set<string>()
 
 async function load() {
   loadFailed.value = false
+  void refreshTags()
   try {
-    const [items, list] = await Promise.all([listItems({ includeArchived: true }), listOutfits()])
+    const [items, list] = await Promise.all([
+      listItems({ includeArchived: true }),
+      listOutfits(),
+    ])
     itemsById.value = new Map(items.map((i) => [i.id, i]))
     itemCount.value = items.filter((i) => !i.archived).length
 
@@ -119,6 +167,44 @@ async function load() {
 }
 
 onShow(load)
+
+function removeTagFilter(id: string) {
+  selectedTagIds.value = selectedTagIds.value.filter((entry) => entry !== id)
+}
+
+async function refreshTags() {
+  const version = ++tagsVersion
+  try {
+    const freshTags = await listTags()
+    if (version !== tagsVersion) return
+    tags.value = freshTags
+    tagsFailed.value = false
+    const valid = new Set(freshTags.map((tag) => tag.id))
+    selectedTagIds.value = selectedTagIds.value.filter((id) => valid.has(id))
+  } catch {
+    if (version !== tagsVersion) return
+    tagsFailed.value = true
+  }
+}
+
+function onTagDeleted(tagId: string) {
+  tagsVersion += 1
+  selectedTagIds.value = selectedTagIds.value.filter((id) => id !== tagId)
+  if (outfits.value) {
+    outfits.value = outfits.value.map((entry) =>
+      entry.tagIds.includes(tagId)
+        ? { ...entry, tagIds: entry.tagIds.filter((id) => id !== tagId) }
+        : entry
+    )
+  }
+}
+
+function countMatchingOutfits(draftIds: string[]) {
+  return rows.value.filter((row) =>
+    (viewFilter.value !== 'favorites' || row.outfit.favorite) &&
+    matchesAllTags(row.outfit.tagIds, draftIds)
+  ).length
+}
 
 async function shuffle() {
   spinning.value = true
@@ -161,9 +247,10 @@ const rows = computed(() =>
 )
 
 const visibleRows = computed(() =>
-  viewFilter.value === 'favorites'
-    ? rows.value.filter((row) => row.outfit.favorite)
-    : rows.value
+  rows.value.filter((row) =>
+    (viewFilter.value !== 'favorites' || row.outfit.favorite) &&
+    matchesAllTags(row.outfit.tagIds, selectedTagIds.value)
+  )
 )
 
 function open(id: string) {
@@ -226,6 +313,13 @@ function goCreate() {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   opacity: 0.6;
+}
+
+.toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
 }
 
 .shuffle-btn {

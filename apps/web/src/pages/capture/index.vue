@@ -54,19 +54,36 @@
         </view>
       </section>
 
+      <section class="tag-section" aria-labelledby="capture-tags">
+        <view class="cat-head">
+          <h2 id="capture-tags">标签</h2>
+          <text class="cat-hint">{{ selectedTagIds.length ? `已选 ${selectedTagIds.length} 个` : '可选' }}</text>
+        </view>
+        <TagPicker
+          v-model="selectedTagIds"
+          :tags="tags"
+          :busy="saving"
+          :load-failed="tagsFailed"
+          placeholder="输入新标签，回车创建并选中…"
+          @tag-created="onTagCreated"
+          @creating-change="creatingTag = $event"
+          @retry="loadTags"
+        />
+      </section>
+
       <view class="actions">
         <component
           :is="'button'"
           class="catalog-action primary-save"
-          :disabled="saving || !!previewError"
+          :disabled="saving || creatingTag || !!previewError"
           @click="save('again')"
         >
-          {{ saving ? '正在保存…' : '存好，再拍一件' }}
+          {{ saving ? '正在保存…' : (creatingTag ? '正在创建标签…' : '存好，再拍一件') }}
         </component>
         <component
           :is="'button'"
           class="secondary-save"
-          :disabled="saving || !!previewError"
+          :disabled="saving || creatingTag || !!previewError"
           @click="save('done')"
         >
           存好，回衣橱
@@ -78,15 +95,17 @@
 
 <script setup lang="ts">
 import { getCurrentInstance, ref, shallowRef } from 'vue'
-import { onLoad, onUnload } from '@dcloudio/uni-app'
+import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import CatalogPageHeader from '@/components/CatalogPageHeader.vue'
 import CutoutProgress from '@/components/CutoutProgress.vue'
+import TagPicker from '@/components/TagPicker.vue'
 import { createItem, previewItemCutout } from '@/api/items'
+import { listTags } from '@/api/tags'
 import { CATEGORIES } from '@/domain/categories'
 import { waitForMinimumCutoutProgress } from '@/domain/cutoutProgress'
 import { normalizeImage } from '@/domain/normalizeImage'
 import { pickGarmentPhoto } from '@/domain/pickGarmentPhoto'
-import type { Category } from '@/domain/types'
+import type { Category, Tag } from '@/domain/types'
 
 type Shot = { url: string; jpeg: Promise<Blob> }
 const shot = shallowRef<Shot | null>(null)
@@ -96,13 +115,40 @@ const previewError = ref<'photo' | 'cutout' | null>(null)
 let pendingPreview: Promise<boolean> | undefined
 let previewRequest: AbortController | undefined
 const picked = ref<Category | null>(null)
+const tags = ref<Tag[]>([])
+const tagsFailed = ref(false)
+let tagsVersion = 0
+const creatingTag = ref(false)
+const selectedTagIds = ref<string[]>([])
 const saving = ref(false)
 
 const page = getCurrentInstance()?.proxy as { getOpenerEventChannel(): UniApp.EventChannel } | null | undefined
 onLoad(() => page?.getOpenerEventChannel()?.once('photo', setPhoto))
+onShow(loadTags)
 onUnload(() => {
   clearPhoto()
 })
+
+async function loadTags() {
+  const version = ++tagsVersion
+  try {
+    const freshTags = await listTags()
+    if (version !== tagsVersion) return
+    tags.value = freshTags
+    tagsFailed.value = false
+  } catch {
+    if (version !== tagsVersion) return
+    tagsFailed.value = true
+  }
+}
+
+function onTagCreated(tag: Tag) {
+  tagsVersion += 1
+  tagsFailed.value = false
+  if (!tags.value.some((entry) => entry.id === tag.id)) {
+    tags.value = [...tags.value, tag]
+  }
+}
 
 function clearPhoto() {
   previewRequest?.abort()
@@ -112,6 +158,7 @@ function clearPhoto() {
   previewUrl.value = ''
   shot.value = null
   picked.value = null
+  selectedTagIds.value = []
   processing.value = false
   previewError.value = null
   pendingPreview = undefined
@@ -169,7 +216,7 @@ function setPhoto(file: Blob) {
 
 async function save(next: 'again' | 'done') {
   const source = shot.value
-  if (!source || saving.value) return
+  if (!source || saving.value || creatingTag.value) return
   if (!picked.value) {
     uni.showToast({ title: '请先选择品类', icon: 'none' })
     return
@@ -179,7 +226,7 @@ async function save(next: 'again' | 'done') {
     const category = picked.value
     const ready = await pendingPreview
     if (!ready || shot.value !== source) return
-    await createItem({ jpeg: await source.jpeg, category })
+    await createItem({ jpeg: await source.jpeg, category, tagIds: selectedTagIds.value })
     if (shot.value !== source) return
   } catch {
     uni.showToast({ title: '照片保存失败，请重试', icon: 'none' })
@@ -304,7 +351,8 @@ async function save(next: 'again' | 'done') {
   font-weight: 500;
 }
 
-.cat-section {
+.cat-section,
+.tag-section {
   margin-top: 20px;
 }
 

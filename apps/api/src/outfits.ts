@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Express } from 'express'
 import { LOCAL_WARDROBE_ID, transaction } from './db.ts'
+import { type TagStore, validTagIds } from './tags.ts'
 
 interface OutfitRow {
   id: string
@@ -16,7 +17,7 @@ function validItemIds(ids: unknown): ids is string[] {
     new Set(ids).size === ids.length
 }
 
-export function registerOutfits(app: Express, db: DatabaseSync) {
+export function registerOutfits(app: Express, db: DatabaseSync, tagStore: TagStore) {
   const all = db.prepare('SELECT * FROM outfits WHERE wardrobe_id = ? ORDER BY created_at DESC, id DESC')
   const find = db.prepare('SELECT * FROM outfits WHERE wardrobe_id = ? AND id = ?')
   const getItemIds = db.prepare('SELECT item_id FROM outfit_items WHERE outfit_id = ? ORDER BY position')
@@ -30,8 +31,12 @@ export function registerOutfits(app: Express, db: DatabaseSync) {
   function outfitResponse(row: unknown) {
     const item = row as OutfitRow
     return {
-      id: item.id, wardrobeId: item.wardrobe_id, favorite: Boolean(item.favorite), createdAt: item.created_at,
+      id: item.id,
+      wardrobeId: item.wardrobe_id,
+      favorite: Boolean(item.favorite),
+      createdAt: item.created_at,
       itemIds: getItemIds.all(item.id).map(({ item_id }) => item_id as string),
+      tagIds: tagStore.getOutfitTagIds(item.id),
     }
   }
 
@@ -61,39 +66,53 @@ export function registerOutfits(app: Express, db: DatabaseSync) {
 
   app.post('/api/outfits', (req, res) => {
     const ids: unknown = req.body?.itemIds
+    const tagIds: unknown = req.body?.tagIds
     if (!validItemIds(ids)) return res.status(400).json({ error: 'invalid_item_ids' })
+    if (tagIds !== undefined && !validTagIds(tagIds)) return res.status(400).json({ error: 'invalid_tag_ids' })
 
-    const created = transaction(db, () => {
-      if (!canUseItems(ids)) return null
+    const created = transaction<
+      { outfit: ReturnType<typeof outfitResponse> } | { status: number; error: string }
+    >(db, () => {
+      if (!canUseItems(ids)) return { status: 409, error: 'item_unavailable' }
+      if (tagIds && !tagStore.tagsExist(tagIds)) return { status: 409, error: 'tag_unavailable' }
       const id = randomUUID()
       const row = insertOutfit.get(id, LOCAL_WARDROBE_ID, Date.now())
       setItems(id, ids)
-      return outfitResponse(row)
+      if (tagIds) tagStore.setOutfitTags(id, tagIds)
+      return { outfit: outfitResponse(row) }
     })
-    if (!created) return res.status(409).json({ error: 'item_unavailable' })
-    res.status(201).location(`/api/outfits/${created.id}`).json(created)
+    if ('error' in created) return res.status(created.status).json({ error: created.error })
+    res.status(201).location(`/api/outfits/${created.outfit.id}`).json(created.outfit)
   })
 
   app.patch('/api/outfits/:id', (req, res) => {
     const ids: unknown = req.body?.itemIds
     const favorite: unknown = req.body?.favorite
+    const tagIds: unknown = req.body?.tagIds
     if (ids !== undefined && !validItemIds(ids)) return res.status(400).json({ error: 'invalid_item_ids' })
     if (favorite !== undefined && typeof favorite !== 'boolean') return res.status(400).json({ error: 'invalid_favorite' })
-    if (ids === undefined && favorite === undefined) return res.status(400).json({ error: 'empty_patch' })
+    if (tagIds !== undefined && !validTagIds(tagIds)) return res.status(400).json({ error: 'invalid_tag_ids' })
+    if (ids === undefined && favorite === undefined && tagIds === undefined) {
+      return res.status(400).json({ error: 'empty_patch' })
+    }
 
     const id = req.params.id
     const updated = transaction(db, () => {
       const row = find.get(LOCAL_WARDROBE_ID, id)
-      if (!row) return { status: 404, error: 'outfit_not_found' }
+      if (!row) return { status: 404, error: 'outfit_not_found' } as const
       if (ids !== undefined) {
         const existing = new Set(outfitResponse(row).itemIds)
-        if (!canUseItems(ids, existing)) return { status: 409, error: 'item_unavailable' }
-        setItems(id, ids)
+        if (!canUseItems(ids, existing)) return { status: 409, error: 'item_unavailable' } as const
       }
+      if (tagIds !== undefined && !tagStore.tagsExist(tagIds)) {
+        return { status: 409, error: 'tag_unavailable' } as const
+      }
+      if (ids !== undefined) setItems(id, ids)
+      if (tagIds !== undefined) tagStore.setOutfitTags(id, tagIds)
       const next = favorite === undefined ? row : updateOutfit.get(Number(favorite), LOCAL_WARDROBE_ID, id)
-      return { outfit: outfitResponse(next) }
+      return { outfit: outfitResponse(next) } as const
     })
-    if (updated.outfit) return res.json(updated.outfit)
+    if ('outfit' in updated) return res.json(updated.outfit)
     res.status(updated.status).json({ error: updated.error })
   })
 

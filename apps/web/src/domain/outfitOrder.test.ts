@@ -9,6 +9,7 @@ const outfit = (id: string, createdAt = ++n): Outfit => ({
   itemIds: ['x'],
   favorite: false,
   createdAt,
+  tagIds: [],
 })
 
 const ids = (list: Outfit[]) => list.map((o) => o.id)

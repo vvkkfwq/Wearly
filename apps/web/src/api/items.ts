@@ -33,14 +33,15 @@ export async function previewItemCutout(jpeg: Blob, signal: AbortSignal): Promis
   return response.blob()
 }
 
-export async function createItem(input: { jpeg: Blob; category: Category }): Promise<Item> {
+export async function createItem(input: { jpeg: Blob; category: Category; tagIds?: string[] }): Promise<Item> {
   const form = new FormData()
   form.set('category', input.category)
+  if (input.tagIds?.length) form.set('tagIds', JSON.stringify(input.tagIds))
   form.set('photo', input.jpeg, 'garment.jpg')
   return readJson<Item>(await fetch('/api/items', { method: 'POST', body: form }))
 }
 
-export type ItemPatch = Partial<Pick<Item, 'category' | 'archived'>>
+export type ItemPatch = Partial<Pick<Item, 'category' | 'archived' | 'tagIds'>>
 
 export async function updateItem(id: string, patch: ItemPatch): Promise<Item> {
   return readJson<Item>(await fetch(itemPath(id), jsonBody('PATCH', patch)))

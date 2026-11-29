@@ -12,6 +12,7 @@ const item = (category: Category, id?: string): Item => ({
   cutoutStatus: 'done',
   archived: false,
   createdAt: 0,
+  tagIds: [],
 })
 
 const ids = (list: Item[]) => list.map((i) => i.id)

@@ -33,6 +33,28 @@
         <OutfitPuzzle :items="items" />
       </view>
 
+      <section class="tags-section">
+        <component
+          :is="'button'"
+          class="tags-bar"
+          aria-label="编辑搭配标签"
+          @click="tagsFailed ? refreshTags() : (tagPickerOpen = true)"
+        >
+          <view class="tags-left">
+            <span class="tags-head">
+              <image class="tags-icon" src="/static/tag.svg" mode="aspectFit" aria-hidden="true" />
+              <span>标签</span>
+            </span>
+            <span v-if="tagsFailed" class="tags-placeholder">标签加载失败，点此重试</span>
+            <view v-else-if="outfitTags.length" class="tags-chips">
+              <span v-for="tag in outfitTags" :key="tag.id" class="tag-chip">{{ tag.name }}</span>
+            </view>
+            <span v-else class="tags-placeholder">给这套搭配添加标签…</span>
+          </view>
+          <span class="tags-edit-pill">{{ tagsFailed ? '重试' : '编辑' }}</span>
+        </component>
+      </section>
+
       <section class="pieces" aria-labelledby="pieces-heading">
         <view class="pieces-head">
           <h2 id="pieces-heading">包含单品</h2>
@@ -92,6 +114,9 @@
         <component :is="'button'" class="popup-choice" @click="goEditFromMenu">
           编辑搭配
         </component>
+        <component :is="'button'" class="popup-choice" @click="openTagPickerFromMenu">
+          编辑标签
+        </component>
         <component :is="'button'" class="popup-choice" @click="toggleFavoriteFromMenu">
           {{ outfit?.favorite ? '取消收藏' : '收藏搭配' }}
         </component>
@@ -100,30 +125,55 @@
         </component>
       </div>
     </CatalogPopup>
+
+    <TagPickerPopup
+      v-model:open="tagPickerOpen"
+      title="搭配标签"
+      :tags="tags"
+      :model-value="outfit?.tagIds ?? []"
+      :recommended-ids="recommendedTagIds"
+      :busy="savingTags"
+      :load-failed="tagsFailed"
+      @update:model-value="saveOutfitTags"
+      @tag-created="onTagCreated"
+      @retry="refreshTags"
+    />
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import CatalogPageHeader from '@/components/CatalogPageHeader.vue'
 import CatalogPopup from '@/components/CatalogPopup.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import GarmentImage from '@/components/GarmentImage.vue'
 import OutfitPuzzle from '@/components/OutfitPuzzle.vue'
+import TagPickerPopup from '@/components/TagPickerPopup.vue'
 import { listItems } from '@/api/items'
 import { deleteOutfit, getOutfit, updateOutfit } from '@/api/outfits'
+import { listTags } from '@/api/tags'
 import { categoryLabel } from '@/domain/categories'
-import type { Item, Outfit } from '@/domain/types'
+import { recommendTagIdsFromItems, resolveTags } from '@/domain/tags'
+import type { Item, Outfit, Tag } from '@/domain/types'
 
 const id = ref('')
 const outfit = ref<Outfit | null>(null)
 const items = ref<Item[]>([])
+const tags = ref<Tag[]>([])
+const tagsFailed = ref(false)
+let tagsVersion = 0
+const tagPickerOpen = ref(false)
+const savingTags = ref(false)
 const loadFailed = ref(false)
 const popupOpen = ref(false)
 const confirmingDelete = ref(false)
 const deleting = ref(false)
 const toggling = ref(false)
+
+const tagsById = computed(() => new Map(tags.value.map((tag) => [tag.id, tag])))
+const outfitTags = computed(() => resolveTags(outfit.value?.tagIds, tagsById.value))
+const recommendedTagIds = computed(() => recommendTagIdsFromItems(items.value, tags.value))
 
 onLoad((query) => {
   id.value = (query?.id as string) ?? ''
@@ -131,12 +181,26 @@ onLoad((query) => {
 
 onShow(load)
 
+async function refreshTags() {
+  const version = ++tagsVersion
+  try {
+    const freshTags = await listTags()
+    if (version !== tagsVersion) return
+    tags.value = freshTags
+    tagsFailed.value = false
+  } catch {
+    if (version !== tagsVersion) return
+    tagsFailed.value = true
+  }
+}
+
 async function load() {
   if (!id.value) {
     goBack()
     return
   }
   loadFailed.value = false
+  void refreshTags()
   try {
     const [found, all] = await Promise.all([
       getOutfit(id.value),
@@ -184,16 +248,56 @@ function goEditFromMenu() {
   goEdit()
 }
 
+function openTagPickerFromMenu() {
+  popupOpen.value = false
+  tagPickerOpen.value = true
+}
+
+function onTagCreated(tag: Tag) {
+  tagsVersion += 1
+  tagsFailed.value = false
+  if (!tags.value.some((entry) => entry.id === tag.id)) {
+    tags.value = [...tags.value, tag]
+  }
+}
+
+async function saveOutfitTags(nextTagIds: string[]) {
+  if (!outfit.value || savingTags.value) return
+  const outfitId = outfit.value.id
+  const previousTagIds = outfit.value.tagIds
+  outfit.value = { ...outfit.value, tagIds: nextTagIds }
+  savingTags.value = true
+  try {
+    const updated = await updateOutfit(outfitId, { tagIds: nextTagIds })
+    if (outfit.value?.id === updated.id) {
+      outfit.value = { ...outfit.value, tagIds: updated.tagIds }
+    }
+  } catch {
+    if (outfit.value?.id === outfitId) {
+      outfit.value = { ...outfit.value, tagIds: previousTagIds }
+    }
+    uni.showToast({ title: '标签保存失败，请重试', icon: 'none' })
+  } finally {
+    savingTags.value = false
+  }
+}
+
 async function toggleFavorite() {
   if (!outfit.value || toggling.value) return
   toggling.value = true
-  const previous = outfit.value
-  const next = !previous.favorite
-  outfit.value = { ...previous, favorite: next }
+  const outfitId = outfit.value.id
+  const previousFavorite = outfit.value.favorite
+  const next = !previousFavorite
+  outfit.value = { ...outfit.value, favorite: next }
   try {
-    outfit.value = await updateOutfit(previous.id, { favorite: next })
+    const updated = await updateOutfit(outfitId, { favorite: next })
+    if (outfit.value?.id === updated.id) {
+      outfit.value = { ...outfit.value, favorite: updated.favorite }
+    }
   } catch {
-    outfit.value = previous
+    if (outfit.value?.id === outfitId) {
+      outfit.value = { ...outfit.value, favorite: previousFavorite }
+    }
     uni.showToast({ title: '操作失败，请重试', icon: 'none' })
   } finally {
     toggling.value = false
@@ -260,8 +364,93 @@ async function removeOutfit() {
   box-shadow: var(--shadow-sm);
 }
 
+.tags-section {
+  margin-top: var(--sp-4);
+}
+
+.tags-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-out), background-color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tags-bar:active {
+  transform: scale(0.99);
+  background: var(--bg);
+}
+
+.tags-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.tags-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 4px;
+  color: var(--ink-2);
+  font-size: var(--fs-label);
+  font-weight: 500;
+}
+
+.tags-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.tags-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: var(--fs-label);
+  font-weight: 500;
+}
+
+.tags-placeholder {
+  color: var(--ink-3);
+  font-size: var(--fs-label);
+}
+
+.tags-edit-pill {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border-radius: var(--r-pill);
+  background: var(--bg);
+  color: var(--ink-2);
+  font-size: var(--fs-label);
+  font-weight: 500;
+}
+
 .pieces {
-  margin-top: var(--sp-6);
+  margin-top: var(--sp-5);
 }
 
 .pieces-head {

@@ -31,32 +31,55 @@
         <text class="meta-count">
           {{ activeFilterLabel }} · {{ visibleItems.length }} 件
         </text>
-        <view class="density-toggle" role="group" aria-label="视图列数">
-          <component
-            :is="'button'"
-            class="density-btn"
-            :class="{ on: columns === 3 }"
-            aria-label="三列视图"
-            :aria-pressed="columns === 3"
-            @click="columns = 3"
-          >
-            <image class="density-icon" src="/static/grid-3.svg" mode="aspectFit" aria-hidden="true" />
-          </component>
-          <component
-            :is="'button'"
-            class="density-btn"
-            :class="{ on: columns === 2 }"
-            aria-label="两列视图"
-            :aria-pressed="columns === 2"
-            @click="columns = 2"
-          >
-            <image class="density-icon" src="/static/grid-2.svg" mode="aspectFit" aria-hidden="true" />
-          </component>
+        <view class="meta-controls">
+          <TagFilterButton
+            :count="selectedTagIds.length"
+            compact
+            @click="tagPopupOpen = true"
+          />
+          <view class="density-toggle" role="group" aria-label="视图列数">
+            <component
+              :is="'button'"
+              class="density-btn"
+              :class="{ on: columns === 3 }"
+              aria-label="三列视图"
+              :aria-pressed="columns === 3"
+              @click="columns = 3"
+            >
+              <image class="density-icon" src="/static/grid-3.svg" mode="aspectFit" aria-hidden="true" />
+            </component>
+            <component
+              :is="'button'"
+              class="density-btn"
+              :class="{ on: columns === 2 }"
+              aria-label="两列视图"
+              :aria-pressed="columns === 2"
+              @click="columns = 2"
+            >
+              <image class="density-icon" src="/static/grid-2.svg" mode="aspectFit" aria-hidden="true" />
+            </component>
+          </view>
         </view>
       </view>
 
+      <ActiveTagStrip
+        :selected-ids="selectedTagIds"
+        :tags="tags"
+        @remove="removeTagFilter"
+        @clear="selectedTagIds = []"
+      />
+
       <EmptyState
-        v-if="visibleItems.length === 0"
+        v-if="visibleItems.length === 0 && selectedTagIds.length > 0"
+        class="body"
+        text="当前筛选下还没有单品。"
+        action="清空标签筛选"
+        ghost
+        @action="selectedTagIds = []"
+      />
+
+      <EmptyState
+        v-else-if="visibleItems.length === 0"
         class="body"
         :text="`${activeFilterLabel}品类还没有单品。`"
         action="录入一件"
@@ -73,25 +96,48 @@
         @select="onSelect"
       />
     </template>
+
+    <TagFilterPopup
+      v-model:open="tagPopupOpen"
+      :tags="tags"
+      :selected-ids="selectedTagIds"
+      scope="items"
+      :load-failed="tagsFailed"
+      :match-count="countMatchingItems"
+      @apply="selectedTagIds = $event"
+      @tags-changed="refreshTags"
+      @tag-deleted="onTagDeleted"
+      @retry-tags="refreshTags"
+    />
   </view>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
+import ActiveTagStrip from '@/components/ActiveTagStrip.vue'
 import CategoryTabs, { type CategoryFilter } from '@/components/CategoryTabs.vue'
 import ItemGrid from '@/components/ItemGrid.vue'
 import SkeletonGrid from '@/components/SkeletonGrid.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import TagFilterButton from '@/components/TagFilterButton.vue'
+import TagFilterPopup from '@/components/TagFilterPopup.vue'
 import { listItems } from '@/api/items'
+import { listTags } from '@/api/tags'
 import { CATEGORIES, categoryLabel } from '@/domain/categories'
 import { pickGarmentPhoto } from '@/domain/pickGarmentPhoto'
+import { matchesAllTags } from '@/domain/tags'
 import { useCutoutPolling } from '@/domain/useCutoutPolling'
-import type { Item } from '@/domain/types'
+import type { Item, Tag } from '@/domain/types'
 
 const filter = ref<CategoryFilter>('all')
 const columns = ref<2 | 3>(3)
 const items = ref<Item[] | null>(null)
+const tags = ref<Tag[]>([])
+const tagsFailed = ref(false)
+let tagsVersion = 0
+const selectedTagIds = ref<string[]>([])
+const tagPopupOpen = ref(false)
 const loadFailed = ref(false)
 
 const categoryCounts = computed<Partial<Record<CategoryFilter, number>>>(() => {
@@ -106,15 +152,58 @@ const categoryCounts = computed<Partial<Record<CategoryFilter, number>>>(() => {
 
 const visibleItems = computed(() => {
   const all = items.value ?? []
-  return filter.value === 'all' ? all : all.filter((item) => item.category === filter.value)
+  return all.filter((item) =>
+    (filter.value === 'all' || item.category === filter.value) &&
+    matchesAllTags(item.tagIds, selectedTagIds.value)
+  )
 })
 
 const activeFilterLabel = computed(() =>
   filter.value === 'all' ? '全部单品' : categoryLabel(filter.value)
 )
 
+function countMatchingItems(draftIds: string[]) {
+  const all = items.value ?? []
+  return all.filter((item) =>
+    (filter.value === 'all' || item.category === filter.value) &&
+    matchesAllTags(item.tagIds, draftIds)
+  ).length
+}
+
+function removeTagFilter(id: string) {
+  selectedTagIds.value = selectedTagIds.value.filter((entry) => entry !== id)
+}
+
+async function refreshTags() {
+  const version = ++tagsVersion
+  try {
+    const freshTags = await listTags()
+    if (version !== tagsVersion) return
+    tags.value = freshTags
+    tagsFailed.value = false
+    const valid = new Set(freshTags.map((tag) => tag.id))
+    selectedTagIds.value = selectedTagIds.value.filter((id) => valid.has(id))
+  } catch {
+    if (version !== tagsVersion) return
+    tagsFailed.value = true
+  }
+}
+
+function onTagDeleted(tagId: string) {
+  tagsVersion += 1
+  selectedTagIds.value = selectedTagIds.value.filter((id) => id !== tagId)
+  if (items.value) {
+    items.value = items.value.map((item) =>
+      item.tagIds.includes(tagId)
+        ? { ...item, tagIds: item.tagIds.filter((id) => id !== tagId) }
+        : item
+    )
+  }
+}
+
 async function load() {
   loadFailed.value = false
+  void refreshTags()
   try {
     items.value = await listItems()
     if (!items.value.length) filter.value = 'all'
@@ -161,7 +250,15 @@ function onAdd() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 6px 2px 10px;
+}
+
+.meta-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
 }
 
 .meta-count {

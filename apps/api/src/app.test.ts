@@ -179,3 +179,107 @@ test('单品、照片和搭配编辑跨重启保留，归档引用和衣橱边�
     await second.close()
   }
 })
+
+test('标签管理、去重排序以及单品与搭配的关联级联', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'wearly-tags-test-'))
+  t.after(() => rm(root, { force: true, recursive: true }))
+  const photos = join(root, 'photos')
+  await mkdir(photos)
+  const cutout = createServer((req, res) => {
+    req.resume()
+    req.on('end', () => res.writeHead(200, { 'Content-Type': 'image/webp' }).end(webp))
+  }).listen(0, '127.0.0.1')
+  await once(cutout, 'listening')
+  t.after(() => cutout[Symbol.asyncDispose]())
+  const cutoutAddress = cutout.address()
+  assert.ok(cutoutAddress && typeof cutoutAddress === 'object')
+  const cutoutUrl = new URL(`http://127.0.0.1:${cutoutAddress.port}/cutout`)
+
+  const db = openDatabase(join(root, 'wearly.sqlite'), 'test')
+  t.after(() => db.close())
+  const server = createApp(db, photos, null, cutoutUrl).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server[Symbol.asyncDispose]())
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  const base = `http://127.0.0.1:${address.port}`
+
+  // 创建标签与校验
+  assert.equal((await fetch(`${base}/api/tags`, json('POST', { name: '   ' }))).status, 400)
+  assert.equal((await fetch(`${base}/api/tags`, json('POST', { name: 'a'.repeat(21) }))).status, 400)
+
+  const t1Res = await fetch(`${base}/api/tags`, json('POST', { name: '  通勤  ' }))
+  assert.equal(t1Res.status, 201)
+  const tagCommute = await t1Res.json()
+  assert.equal(tagCommute.name, '通勤')
+  assert.equal(tagCommute.itemCount, 0)
+  assert.equal(tagCommute.outfitCount, 0)
+
+  const t2Res = await fetch(`${base}/api/tags`, json('POST', { name: 'Smart   Casual' }))
+  assert.equal(t2Res.status, 201)
+  const tagCasual = await t2Res.json()
+  assert.equal(tagCasual.name, 'Smart Casual')
+
+  // 大小写不敏感与空白折叠去重
+  assert.equal((await fetch(`${base}/api/tags`, json('POST', { name: 'smart casual' }))).status, 409)
+
+  // 重命名与撞名拦截
+  assert.equal((await fetch(`${base}/api/tags/${tagCasual.id}`, json('PATCH', { name: '通勤' }))).status, 409)
+  const renamedRes = await fetch(`${base}/api/tags/${tagCasual.id}`, json('PATCH', { name: '秋冬' }))
+  assert.equal(renamedRes.status, 200)
+  assert.equal((await renamedRes.json()).name, '秋冬')
+
+  // 衣橱隔离校验
+  db.exec("INSERT INTO wardrobes (id) VALUES ('other')")
+  db.exec("INSERT INTO tags (id, wardrobe_id, name, name_norm, created_at) VALUES ('other-tag', 'other', '外部', '外部', 1)")
+  assert.equal((await fetch(`${base}/api/tags/other-tag`, { method: 'DELETE' })).status, 404)
+
+  // 录入单品附带标签
+  const formWithTags = photoForm('top')
+  formWithTags.set('tagIds', JSON.stringify([tagCommute.id, tagCasual.id]))
+  const item1Res = await fetch(`${base}/api/items`, { method: 'POST', body: formWithTags })
+  assert.equal(item1Res.status, 201)
+  const item1 = await item1Res.json()
+  assert.deepEqual(item1.tagIds.sort(), [tagCommute.id, tagCasual.id].sort())
+
+  // 非法或跨衣橱标签拦截
+  const badForm = photoForm('top')
+  badForm.set('tagIds', JSON.stringify(['other-tag']))
+  assert.equal((await fetch(`${base}/api/items`, { method: 'POST', body: badForm })).status, 409)
+
+  // 第二件单品只挂秋冬标签，并验证归档后不计入 itemCount
+  const item2 = await (await fetch(`${base}/api/items`, { method: 'POST', body: photoForm('bottom') })).json()
+  const patchedItem2 = await (await fetch(`${base}/api/items/${item2.id}`, json('PATCH', { tagIds: [tagCasual.id] }))).json()
+  assert.deepEqual(patchedItem2.tagIds, [tagCasual.id])
+
+  // 创建搭配并挂标签
+  const outfitRes = await fetch(`${base}/api/outfits`, json('POST', {
+    itemIds: [item1.id, item2.id],
+    tagIds: [tagCasual.id],
+  }))
+  assert.equal(outfitRes.status, 201)
+  const outfit = await outfitRes.json()
+  assert.deepEqual(outfit.tagIds, [tagCasual.id])
+
+  // 排序：秋冬 (2 items + 1 outfit = 3) 在 通勤 (1 item + 0 outfit = 1) 前面
+  const listed = await (await fetch(`${base}/api/tags`)).json()
+  assert.deepEqual(listed.map((t: { name: string }) => t.name), ['秋冬', '通勤'])
+  assert.equal(listed[0].itemCount, 2)
+  assert.equal(listed[0].archivedItemCount, 0)
+  assert.equal(listed[0].outfitCount, 1)
+
+  // 归档 item2 后，秋冬 itemCount 降为 1，archivedItemCount 升为 1
+  await fetch(`${base}/api/items/${item2.id}`, json('PATCH', { archived: true }))
+  const afterArchive = await (await fetch(`${base}/api/tags`)).json()
+  assert.equal(afterArchive[0].itemCount, 1)
+  assert.equal(afterArchive[0].archivedItemCount, 1)
+
+  // 修改搭配标签
+  const patchedOutfit = await (await fetch(`${base}/api/outfits/${outfit.id}`, json('PATCH', { tagIds: [tagCommute.id] }))).json()
+  assert.deepEqual(patchedOutfit.tagIds, [tagCommute.id])
+
+  // 删除标签级联清理关联，不删除单品和搭配
+  assert.equal((await fetch(`${base}/api/tags/${tagCommute.id}`, { method: 'DELETE' })).status, 204)
+  assert.deepEqual((await (await fetch(`${base}/api/items/${item1.id}`)).json()).tagIds, [tagCasual.id])
+  assert.deepEqual((await (await fetch(`${base}/api/outfits/${outfit.id}`)).json()).tagIds, [])
+})

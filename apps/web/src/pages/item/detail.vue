@@ -45,6 +45,31 @@
           <span class="info-label">品类</span>
           <span class="info-value">{{ categoryLabel(item.category) }}</span>
         </component>
+
+        <component
+          v-if="!item.archived"
+          :is="'button'"
+          class="info-row tag-row"
+          @click="tagsFailed ? refreshTags() : openTagPicker()"
+        >
+          <span class="info-label">标签</span>
+          <span class="info-value tag-value">
+            <span v-if="tagsFailed" class="tag-placeholder">标签加载失败，点此重试</span>
+            <span v-else-if="itemTags.length" class="tag-chips">
+              <span v-for="tag in itemTags" :key="tag.id" class="tag-chip">{{ tag.name }}</span>
+            </span>
+            <span v-else class="tag-placeholder">添加标签</span>
+          </span>
+        </component>
+        <view v-else class="info-row tag-row readonly">
+          <span class="info-label">标签</span>
+          <span class="tag-chips">
+            <span v-if="tagsFailed" class="tag-placeholder">标签暂不可用</span>
+            <span v-else-if="itemTags.length" v-for="tag in itemTags" :key="tag.id" class="tag-chip">{{ tag.name }}</span>
+            <span v-else class="tag-placeholder">无标签</span>
+          </span>
+        </view>
+
         <component
           v-if="item.canRetryCutout"
           :is="'button'"
@@ -98,9 +123,22 @@
       </div>
       <div v-else-if="panel === 'menu'" class="popup-choices">
         <component :is="'button'" class="popup-choice" @click="panel = 'category'">修改品类</component>
+        <component :is="'button'" class="popup-choice" @click="openTagPickerFromMenu">编辑标签</component>
         <component :is="'button'" class="popup-choice destructive" @click="panel = 'archive'">移出衣橱</component>
       </div>
     </CatalogPopup>
+
+    <TagPickerPopup
+      v-model:open="tagPickerOpen"
+      title="单品标签"
+      :tags="tags"
+      :model-value="item?.tagIds ?? []"
+      :busy="savingTags"
+      :load-failed="tagsFailed"
+      @update:model-value="saveItemTags"
+      @tag-created="onTagCreated"
+      @retry="refreshTags"
+    />
   </view>
 </template>
 
@@ -109,18 +147,26 @@ import { computed, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import { getItem, listItems, replaceItemPhoto, retryItemCutout, updateItem } from '@/api/items'
 import { listOutfits } from '@/api/outfits'
+import { listTags } from '@/api/tags'
 import { CATEGORIES, categoryLabel } from '@/domain/categories'
 import { waitForMinimumCutoutProgress } from '@/domain/cutoutProgress'
+import { resolveTags } from '@/domain/tags'
 import { useCutoutPolling } from '@/domain/useCutoutPolling'
 import CatalogPopup from '@/components/CatalogPopup.vue'
 import CatalogPageHeader from '@/components/CatalogPageHeader.vue'
 import CutoutProgress from '@/components/CutoutProgress.vue'
 import GarmentImage from '@/components/GarmentImage.vue'
 import OutfitCard from '@/components/OutfitCard.vue'
-import type { Category, Item, Outfit } from '@/domain/types'
+import TagPickerPopup from '@/components/TagPickerPopup.vue'
+import type { Category, Item, Outfit, Tag } from '@/domain/types'
 
 const id = ref('')
 const item = ref<Item | null>(null)
+const tags = ref<Tag[]>([])
+const tagsFailed = ref(false)
+let tagsVersion = 0
+const tagPickerOpen = ref(false)
+const savingTags = ref(false)
 const replacing = ref(false)
 const retrying = ref(false)
 const usedIn = ref<Outfit[]>([])
@@ -128,6 +174,9 @@ const itemsById = ref(new Map<string, Item>())
 const popupOpen = ref(false)
 const panel = ref<'menu' | 'category' | 'archive'>('category')
 const archiving = ref(false)
+
+const tagsById = computed(() => new Map(tags.value.map((tag) => [tag.id, tag])))
+const itemTags = computed(() => resolveTags(item.value?.tagIds, tagsById.value))
 
 const usedInRows = computed(() =>
   usedIn.value.map((outfit) => ({
@@ -149,16 +198,37 @@ onLoad((query) => {
 
 onShow(load)
 useCutoutPolling(() => item.value?.cutoutStatus === 'pending', async (isCurrent) => {
-  const before = item.value
+  const beforeUri = item.value?.originalUri
   const fresh = await getItem(id.value)
-  if (fresh && isCurrent() && item.value === before) item.value = fresh
+  if (fresh && isCurrent() && item.value && item.value.originalUri === beforeUri) {
+    item.value = {
+      ...item.value,
+      cutoutUri: fresh.cutoutUri,
+      cutoutStatus: fresh.cutoutStatus,
+      canRetryCutout: fresh.canRetryCutout,
+    }
+  }
 })
+
+async function refreshTags() {
+  const version = ++tagsVersion
+  try {
+    const freshTags = await listTags()
+    if (version !== tagsVersion) return
+    tags.value = freshTags
+    tagsFailed.value = false
+  } catch {
+    if (version !== tagsVersion) return
+    tagsFailed.value = true
+  }
+}
 
 async function load() {
   if (!id.value) {
     goBack()
     return
   }
+  void refreshTags()
   try {
     const [found, outfits, allItems] = await Promise.all([
       getItem(id.value),
@@ -205,12 +275,55 @@ function changeCategory() {
   popupOpen.value = true
 }
 
+function openTagPicker() {
+  if (!item.value || item.value.archived) return
+  tagPickerOpen.value = true
+}
+
+function openTagPickerFromMenu() {
+  popupOpen.value = false
+  openTagPicker()
+}
+
+function onTagCreated(tag: Tag) {
+  tagsVersion += 1
+  tagsFailed.value = false
+  if (!tags.value.some((entry) => entry.id === tag.id)) {
+    tags.value = [...tags.value, tag]
+  }
+}
+
+async function saveItemTags(nextTagIds: string[]) {
+  if (!item.value || savingTags.value) return
+  const itemId = item.value.id
+  const previousTagIds = item.value.tagIds
+  item.value = { ...item.value, tagIds: nextTagIds }
+  savingTags.value = true
+  try {
+    const updated = await updateItem(itemId, { tagIds: nextTagIds })
+    if (item.value?.id === updated.id) {
+      item.value = { ...item.value, tagIds: updated.tagIds }
+    }
+  } catch {
+    if (item.value?.id === itemId) {
+      item.value = { ...item.value, tagIds: previousTagIds }
+    }
+    uni.showToast({ title: '标签保存失败，请重试', icon: 'none' })
+  } finally {
+    savingTags.value = false
+  }
+}
+
 async function selectCategory(category: Category) {
   popupOpen.value = false
   if (!item.value || item.value.category === category) return
 
+  const itemId = item.value.id
   try {
-    item.value = await updateItem(item.value.id, { category })
+    const updated = await updateItem(itemId, { category })
+    if (item.value?.id === updated.id) {
+      item.value = { ...item.value, category: updated.category }
+    }
   } catch {
     uni.showToast({ title: '品类修改失败，请重试', icon: 'none' })
   }
@@ -223,12 +336,21 @@ function changePhoto() {
     success: async (res) => {
       const file = (res.tempFiles as unknown as File[])[0]
       if (!file || !item.value || replacing.value) return
+      const itemId = item.value.id
       const startedAt = performance.now()
       replacing.value = true
       try {
-        const next = await replaceItemPhoto(item.value.id, file)
+        const next = await replaceItemPhoto(itemId, file)
         await waitForMinimumCutoutProgress(startedAt)
-        item.value = next
+        if (item.value?.id === next.id) {
+          item.value = {
+            ...item.value,
+            originalUri: next.originalUri,
+            cutoutUri: next.cutoutUri,
+            cutoutStatus: next.cutoutStatus,
+            canRetryCutout: next.canRetryCutout,
+          }
+        }
       } catch {
         uni.showToast({ title: '换照失败，已保留原来的照片', icon: 'none' })
       } finally {
@@ -246,7 +368,14 @@ async function retryCutout() {
   const before = item.value
   try {
     const fresh = await retryItemCutout(before.id)
-    if (item.value?.originalUri === fresh.originalUri) item.value = fresh
+    if (item.value?.id === fresh.id && item.value.originalUri === fresh.originalUri) {
+      item.value = {
+        ...item.value,
+        cutoutUri: fresh.cutoutUri,
+        cutoutStatus: fresh.cutoutStatus,
+        canRetryCutout: fresh.canRetryCutout,
+      }
+    }
   } catch {
     uni.showToast({ title: '无法重新去背景，请重试', icon: 'none' })
   } finally {
@@ -383,6 +512,54 @@ async function archive() {
 
 .info-row:active:not(:disabled) {
   background: var(--bg);
+}
+
+.tag-row {
+  border-top: 1px solid var(--line);
+  min-height: 52px;
+  padding-block: 11px;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.tag-row .info-label {
+  flex: 0 0 auto;
+  padding-top: 3px;
+}
+
+.tag-row.readonly {
+  cursor: default;
+}
+
+.tag-value {
+  flex: 1;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: var(--fs-label);
+  font-weight: 500;
+}
+
+.tag-placeholder {
+  color: var(--ink-3);
+  font-size: var(--fs-action);
+  line-height: 26px;
 }
 
 .retry-row {

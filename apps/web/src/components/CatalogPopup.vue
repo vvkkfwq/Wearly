@@ -8,7 +8,10 @@
       <div v-if="!confirmLabel" class="grabber" aria-hidden="true" />
       <header class="heading">
         <h2>{{ title }}</h2>
-        <component v-if="!confirmLabel" :is="'button'" class="close" aria-label="关闭" @click="dismiss" />
+        <div v-if="!confirmLabel" class="heading-actions">
+          <slot name="header-actions" />
+          <component :is="'button'" class="close" aria-label="关闭" @click="dismiss" />
+        </div>
       </header>
       <slot />
       <template v-if="confirmLabel">
@@ -25,7 +28,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onUnmounted, ref, watch } from 'vue'
 
 const props = defineProps<{
   open: boolean
@@ -35,35 +38,81 @@ const props = defineProps<{
   busy?: boolean
 }>()
 
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not(:disabled)',
+  'input:not(:disabled):not([type="hidden"])',
+  'select:not(:disabled)',
+  'textarea:not(:disabled)',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ')
+
+const CLOSE_TRANSITION_MS = 320
+
 const emit = defineEmits<{ 'update:open': [boolean]; confirm: [] }>()
 const popup = ref<{ open: () => void; close: () => void }>()
 const panel = ref<HTMLElement>()
-let visible = false
+const visible = ref(false)
+let closing = false
+let closeTimer: number | undefined
 let trigger: HTMLElement | null = null
 
+function clearCloseTimer() {
+  if (closeTimer !== undefined) {
+    window.clearTimeout(closeTimer)
+    closeTimer = undefined
+  }
+}
+
+function requestOpen() {
+  if (!props.open || visible.value) return
+  if (!trigger && document.activeElement instanceof HTMLElement) {
+    trigger = document.activeElement
+  }
+  if (closing) return
+  popup.value?.open()
+}
+
 watch(() => props.open, (open) => {
-  if (open && !visible) {
-    trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    popup.value?.open()
-  } else if (!open && visible) {
+  if (open) {
+    requestOpen()
+  } else if (visible.value) {
     popup.value?.close()
   }
 }, { flush: 'post' })
 
-watch([panel, () => props.title], async ([element]) => {
-  if (!props.open || !element) return
+watch([panel, () => props.title, visible], async ([element, , isVisible]) => {
+  if (!props.open || !isVisible || !element) return
   await nextTick()
   const target = element.querySelector<HTMLElement>('.cancel') ?? element
   target.focus({ preventScroll: true })
 })
 
+onUnmounted(() => {
+  clearCloseTimer()
+})
+
 function onChange({ show }: { show: boolean }) {
-  visible = show
-  if (!show) {
-    dismiss()
-    trigger?.focus({ preventScroll: true })
-    trigger = null
+  visible.value = show
+  if (show) {
+    closing = false
+    clearCloseTimer()
+    if (!props.open) popup.value?.close()
+    return
   }
+  // uni-popup 在 close() 时立即派发 change(false)，但内部 showPopup 会保持 300ms 直到动画结束；
+  // 若此期间再次 open() 会被 uni-popup 忽略，因此等待关闭动画结束后再补发打开请求。
+  closing = true
+  clearCloseTimer()
+  closeTimer = window.setTimeout(() => {
+    closing = false
+    closeTimer = undefined
+    if (props.open) requestOpen()
+  }, CLOSE_TRANSITION_MS)
+
+  if (props.open) dismiss()
+  trigger?.focus({ preventScroll: true })
+  trigger = null
 }
 
 function dismiss() {
@@ -71,19 +120,21 @@ function dismiss() {
 }
 
 function keepFocus(event: KeyboardEvent) {
-  const buttons = Array.from(panel.value?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? [])
-  const first = buttons[0]
-  const last = buttons[buttons.length - 1]
+  const focusables = Array.from(panel.value?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? [])
+    .filter((element) => element.offsetParent !== null || element === document.activeElement)
+  const first = focusables[0]
+  const last = focusables[focusables.length - 1]
   if (!first) {
     event.preventDefault()
     return
   }
 
   const current = document.activeElement
-  if (event.shiftKey && (current === first || current === panel.value)) {
+  const currentInList = current instanceof HTMLElement && focusables.includes(current)
+  if (event.shiftKey && (current === first || !currentInList)) {
     event.preventDefault()
     last.focus()
-  } else if (!event.shiftKey && current === last) {
+  } else if (!event.shiftKey && (current === last || !currentInList)) {
     event.preventDefault()
     first.focus()
   }
@@ -134,6 +185,13 @@ function keepFocus(event: KeyboardEvent) {
   margin: 0;
   font: 600 var(--fs-title)/1.25 var(--font-display);
   letter-spacing: -0.02em;
+}
+
+.heading-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
 }
 
 .close {

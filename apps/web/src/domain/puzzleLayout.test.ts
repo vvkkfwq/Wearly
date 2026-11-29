@@ -12,6 +12,7 @@ const item = (category: Category): Item => ({
   cutoutStatus: 'done',
   archived: false,
   createdAt: 0,
+  tagIds: [],
 })
 
 const cats = (items: Item[]) => layoutOutfit(items).map((s) => s.category)

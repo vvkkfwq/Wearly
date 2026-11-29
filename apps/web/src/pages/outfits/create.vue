@@ -34,19 +34,87 @@
       </view>
     </scroll-view>
 
+    <section class="outfit-tags-card" aria-label="搭配标签">
+      <view class="outfit-tags-head">
+        <view class="outfit-tags-title">
+          <image class="outfit-tags-icon" src="/static/tag.svg" mode="aspectFit" aria-hidden="true" />
+          <text class="outfit-tags-label">搭配标签</text>
+          <text class="outfit-tags-hint">
+            {{ tagsFailed ? '暂不可用' : (outfitTagIds.length ? `${outfitTagIds.length} 个` : '可选') }}
+          </text>
+        </view>
+        <component
+          :is="'button'"
+          type="button"
+          class="outfit-tags-edit"
+          :disabled="!initialLoaded || saving"
+          @click="tagsFailed ? refreshTags() : (tagPickerOpen = true)"
+        >
+          {{ tagsFailed ? '重试' : '+ 编辑 / 新建' }}
+        </component>
+      </view>
+
+      <view v-if="!tagsFailed && selectedOutfitTags.length" class="outfit-tags-list">
+        <component
+          :is="'button'"
+          v-for="tag in selectedOutfitTags"
+          :key="tag.id"
+          type="button"
+          class="outfit-tag-chip"
+          :aria-label="`移除标签 ${tag.name}`"
+          @click="toggleOutfitTag(tag.id)"
+        >
+          <span>{{ tag.name }}</span>
+          <image class="outfit-tag-close" src="/static/close-on.svg" mode="aspectFit" aria-hidden="true" />
+        </component>
+      </view>
+
+      <scroll-view v-if="suggestedTags.length" class="suggested-strip" scroll-x :show-scrollbar="false">
+        <view class="suggested-row">
+          <text class="suggested-label">来自已选单品</text>
+          <component
+            :is="'button'"
+            v-for="tag in suggestedTags"
+            :key="tag.id"
+            type="button"
+            class="suggested-chip"
+            @click="toggleOutfitTag(tag.id)"
+          >
+            + {{ tag.name }}
+          </component>
+        </view>
+      </scroll-view>
+    </section>
+
     <section class="picker" aria-labelledby="picker-heading">
       <view class="picker-head">
-        <h2 id="picker-heading">选择单品</h2>
-        <text v-if="allItems" class="picker-hint">{{ pickerItems.length }} 件可选</text>
+        <view class="picker-title-group">
+          <h2 id="picker-heading">选择单品</h2>
+          <text v-if="allItems" class="picker-hint">{{ pickerItems.length }} 件可选</text>
+        </view>
+        <TagFilterButton
+          :count="pickerTagIds.length"
+          compact
+          @click="filterPopupOpen = true"
+        />
       </view>
       <view class="picker-tabs">
         <CategoryTabs v-model="filter" :counts="categoryCounts" />
       </view>
 
+      <ActiveTagStrip
+        :selected-ids="pickerTagIds"
+        :tags="tags"
+        @remove="removePickerTag"
+        @clear="pickerTagIds = []"
+      />
+
       <text v-if="!initialLoaded" class="t-label picker-message">正在加载搭配…</text>
       <EmptyState v-else-if="loadFailed" text="衣橱加载失败。" action="重试" @action="loadWardrobe" />
       <SkeletonGrid v-else-if="allItems === null" :columns="3" :count="6" />
-      <text v-else-if="!pickerItems.length" class="t-label picker-message">这个品类还没有单品</text>
+      <text v-else-if="!pickerItems.length" class="t-label picker-message">
+        {{ pickerTagIds.length ? '当前筛选下还没有单品' : '这个品类还没有单品' }}
+      </text>
       <ItemGrid
         v-else
         :items="pickerItems"
@@ -95,12 +163,38 @@
         </component>
       </div>
     </CatalogPopup>
+
+    <TagPickerPopup
+      v-model:open="tagPickerOpen"
+      title="搭配标签"
+      :tags="tags"
+      v-model="outfitTagIds"
+      :recommended-ids="recommendedTagIds"
+      :busy="saving"
+      :load-failed="tagsFailed"
+      @tag-created="onTagCreated"
+      @retry="refreshTags"
+    />
+
+    <TagFilterPopup
+      v-model:open="filterPopupOpen"
+      :tags="tags"
+      :selected-ids="pickerTagIds"
+      scope="items"
+      :load-failed="tagsFailed"
+      :match-count="countMatchingPickerItems"
+      @apply="pickerTagIds = $event"
+      @tags-changed="refreshTags"
+      @tag-deleted="onTagDeleted"
+      @retry-tags="refreshTags"
+    />
   </view>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
+import ActiveTagStrip from '@/components/ActiveTagStrip.vue'
 import CatalogPopup from '@/components/CatalogPopup.vue'
 import CatalogPageHeader from '@/components/CatalogPageHeader.vue'
 import CategoryTabs, { type CategoryFilter } from '@/components/CategoryTabs.vue'
@@ -109,14 +203,34 @@ import GarmentImage from '@/components/GarmentImage.vue'
 import ItemGrid from '@/components/ItemGrid.vue'
 import OutfitPuzzle from '@/components/OutfitPuzzle.vue'
 import SkeletonGrid from '@/components/SkeletonGrid.vue'
+import TagFilterButton from '@/components/TagFilterButton.vue'
+import TagFilterPopup from '@/components/TagFilterPopup.vue'
+import TagPickerPopup from '@/components/TagPickerPopup.vue'
 import { listItems } from '@/api/items'
-import { createOutfit, deleteOutfit, getOutfit, updateOutfit } from '@/api/outfits'
+import { createOutfit, deleteOutfit, getOutfit, type OutfitPatch, updateOutfit } from '@/api/outfits'
+import { listTags } from '@/api/tags'
 import { CATEGORIES, categoryLabel } from '@/domain/categories'
 import { toggleSelection } from '@/domain/outfitSelection'
-import type { Item } from '@/domain/types'
+import {
+  matchesAllTags,
+  MAX_ENTITY_TAGS,
+  recommendTagIdsFromItems,
+  resolveTags,
+  sameTagIdSet,
+} from '@/domain/tags'
+import type { Item, Tag } from '@/domain/types'
 
 const filter = ref<CategoryFilter>('all')
 const allItems = ref<Item[] | null>(null)
+const tags = ref<Tag[]>([])
+const tagsFailed = ref(false)
+let tagsVersion = 0
+const outfitTagIds = ref<string[]>([])
+const initialItemIds = ref<string[]>([])
+const initialOutfitTagIds = ref<string[]>([])
+const pickerTagIds = ref<string[]>([])
+const tagPickerOpen = ref(false)
+const filterPopupOpen = ref(false)
 const loadFailed = ref(false)
 const selected = ref<Item[]>([])
 const initialLoaded = ref(false)
@@ -129,6 +243,7 @@ const deleting = ref(false)
 
 async function loadWardrobe() {
   loadFailed.value = false
+  void refreshTags()
   try {
     allItems.value = await listItems()
   } catch {
@@ -151,6 +266,7 @@ onLoad(async (query) => {
     return
   }
 
+  void refreshTags()
   try {
     const [outfit, all] = await Promise.all([
       getOutfit(editingId.value),
@@ -163,8 +279,11 @@ onLoad(async (query) => {
     }
     allItems.value = all.filter((entry) => !entry.archived)
     favorite.value = outfit.favorite
+    outfitTagIds.value = [...outfit.tagIds]
+    initialOutfitTagIds.value = [...outfit.tagIds]
     const byId = new Map(all.map((i) => [i.id, i]))
     selected.value = outfit.itemIds.map((x) => byId.get(x)).filter((i): i is Item => !!i)
+    initialItemIds.value = selected.value.map((entry) => entry.id)
     initialLoaded.value = true
   } catch {
     uni.showToast({ title: '搭配加载失败，请重试', icon: 'none' })
@@ -173,6 +292,15 @@ onLoad(async (query) => {
 })
 
 const selectedIds = computed(() => selected.value.map((item) => item.id))
+const tagsById = computed(() => new Map(tags.value.map((tag) => [tag.id, tag])))
+const selectedOutfitTags = computed(() => resolveTags(outfitTagIds.value, tagsById.value))
+const recommendedTagIds = computed(() => recommendTagIdsFromItems(selected.value, tags.value))
+const suggestedTags = computed(() =>
+  resolveTags(
+    recommendedTagIds.value.filter((id) => !outfitTagIds.value.includes(id)),
+    tagsById.value,
+  )
+)
 
 const categoryCounts = computed<Partial<Record<CategoryFilter, number>>>(() => {
   if (!allItems.value) return {}
@@ -185,14 +313,94 @@ const categoryCounts = computed<Partial<Record<CategoryFilter, number>>>(() => {
 })
 
 const pickerItems = computed(() => {
-  const available = allItems.value ?? []
+  const available = (allItems.value ?? []).filter((item) =>
+    matchesAllTags(item.tagIds, pickerTagIds.value)
+  )
+  const matchingSelected = selected.value.filter((item) =>
+    matchesAllTags(item.tagIds, pickerTagIds.value)
+  )
   if (filter.value !== 'all') {
     const matching = available.filter((item) => item.category === filter.value)
-    const archived = selected.value.filter((item) => item.archived && item.category === filter.value)
+    const archived = matchingSelected.filter((item) => item.archived && item.category === filter.value)
     return [...archived, ...matching]
   }
-  return [...selected.value, ...available.filter((item) => !selectedIds.value.includes(item.id))]
+  return [...matchingSelected, ...available.filter((item) => !selectedIds.value.includes(item.id))]
 })
+
+function countMatchingPickerItems(draftIds: string[]) {
+  const available = (allItems.value ?? []).filter((item) =>
+    matchesAllTags(item.tagIds, draftIds)
+  )
+  const matchingSelected = selected.value.filter((item) =>
+    matchesAllTags(item.tagIds, draftIds)
+  )
+  if (filter.value !== 'all') {
+    const matching = available.filter((item) => item.category === filter.value)
+    const archived = matchingSelected.filter((item) => item.archived && item.category === filter.value)
+    return archived.length + matching.length
+  }
+  return matchingSelected.length + available.filter((item) => !selectedIds.value.includes(item.id)).length
+}
+
+function toggleOutfitTag(tagId: string) {
+  if (outfitTagIds.value.includes(tagId)) {
+    outfitTagIds.value = outfitTagIds.value.filter((id) => id !== tagId)
+    return
+  }
+  if (outfitTagIds.value.length >= MAX_ENTITY_TAGS) {
+    uni.showToast({ title: `最多添加 ${MAX_ENTITY_TAGS} 个标签`, icon: 'none' })
+    return
+  }
+  outfitTagIds.value = [...outfitTagIds.value, tagId]
+}
+
+function removePickerTag(tagId: string) {
+  pickerTagIds.value = pickerTagIds.value.filter((id) => id !== tagId)
+}
+
+function onTagCreated(tag: Tag) {
+  tagsVersion += 1
+  tagsFailed.value = false
+  if (!tags.value.some((entry) => entry.id === tag.id)) {
+    tags.value = [...tags.value, tag]
+  }
+}
+
+async function refreshTags() {
+  const version = ++tagsVersion
+  try {
+    const freshTags = await listTags()
+    if (version !== tagsVersion) return
+    tags.value = freshTags
+    tagsFailed.value = false
+    const valid = new Set(freshTags.map((tag) => tag.id))
+    outfitTagIds.value = outfitTagIds.value.filter((id) => valid.has(id))
+    initialOutfitTagIds.value = initialOutfitTagIds.value.filter((id) => valid.has(id))
+    pickerTagIds.value = pickerTagIds.value.filter((id) => valid.has(id))
+  } catch {
+    if (version !== tagsVersion) return
+    tagsFailed.value = true
+  }
+}
+
+function onTagDeleted(tagId: string) {
+  tagsVersion += 1
+  outfitTagIds.value = outfitTagIds.value.filter((id) => id !== tagId)
+  initialOutfitTagIds.value = initialOutfitTagIds.value.filter((id) => id !== tagId)
+  pickerTagIds.value = pickerTagIds.value.filter((id) => id !== tagId)
+  if (allItems.value) {
+    allItems.value = allItems.value.map((item) =>
+      item.tagIds.includes(tagId)
+        ? { ...item, tagIds: item.tagIds.filter((id) => id !== tagId) }
+        : item
+    )
+  }
+  selected.value = selected.value.map((item) =>
+    item.tagIds.includes(tagId)
+      ? { ...item, tagIds: item.tagIds.filter((id) => id !== tagId) }
+      : item
+  )
+}
 
 function goBack() {
   if (getCurrentPages().length > 1) {
@@ -254,9 +462,18 @@ async function onSave() {
   saving.value = true
   try {
     if (editingId.value) {
-      await updateOutfit(editingId.value, { itemIds: selectedIds.value })
+      const itemsChanged =
+        selectedIds.value.length !== initialItemIds.value.length ||
+        selectedIds.value.some((id, index) => id !== initialItemIds.value[index])
+      const tagsChanged = !sameTagIdSet(initialOutfitTagIds.value, outfitTagIds.value)
+      if (itemsChanged || tagsChanged) {
+        const patch: OutfitPatch = {}
+        if (itemsChanged) patch.itemIds = selectedIds.value
+        if (tagsChanged) patch.tagIds = outfitTagIds.value
+        await updateOutfit(editingId.value, patch)
+      }
     } else {
-      await createOutfit(selectedIds.value)
+      await createOutfit(selectedIds.value, outfitTagIds.value)
     }
     goBack()
   } catch {
@@ -360,15 +577,137 @@ async function onSave() {
   height: 11px;
 }
 
+.outfit-tags-card {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.outfit-tags-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.outfit-tags-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.outfit-tags-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.outfit-tags-label {
+  color: var(--ink);
+  font-size: var(--fs-action);
+  font-weight: 500;
+}
+
+.outfit-tags-hint {
+  color: var(--ink-3);
+  font-size: var(--fs-label);
+}
+
+.outfit-tags-edit {
+  min-height: 30px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--canvas);
+  color: var(--ink);
+  font: 500 var(--fs-label)/1 var(--font-display);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.outfit-tags-edit:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.outfit-tags-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.outfit-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 8px 0 11px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--brand);
+  color: var(--on-brand);
+  font: 500 var(--fs-label)/1 var(--font-display);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.outfit-tag-close {
+  width: 11px;
+  height: 11px;
+  opacity: 0.78;
+}
+
+.suggested-strip {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.suggested-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.suggested-label {
+  flex: 0 0 auto;
+  color: var(--ink-3);
+  font-size: var(--fs-label);
+}
+
+.suggested-chip {
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-pill);
+  background: var(--bg);
+  color: var(--ink-2);
+  font: 500 var(--fs-label)/1 var(--font-display);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
 .picker {
   margin-top: 16px;
 }
 
 .picker-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  margin-bottom: 4px;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.picker-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
 }
 
 .picker h2 {
