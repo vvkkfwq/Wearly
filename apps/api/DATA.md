@@ -33,6 +33,8 @@ API 开发命令读取 `apps/api/.env.development`，H5 开发服务读取 `apps
 | `NODE_ENV` | `production`，生产 API 启动必填。 |
 | `WEARLY_DATA_DIR` | 仓库外、已存在的持久化目录绝对路径，启动和迁移必填。 |
 | `WEARLY_PUBLIC_ORIGIN` | H5 的外部 HTTPS 来源，例如 `https://wearly.example.com`，启动必填。只填写协议、域名和非默认端口。 |
+| `WEARLY_PASSCODE` | 生产共享登录口令（至少 4 位，不能使用示例占位词），与 `WEARLY_PASSCODE_HASH` 互斥二选一必填。 |
+| `WEARLY_PASSCODE_HASH` | 可选，`npm --prefix apps/api run hash-passcode` 生成的 `scrypt:` 哈希，与 `WEARLY_PASSCODE` 互斥，同时设置会拒绝启动。 |
 | `PORT` | API 的本机端口，可选，默认 `3000`。 |
 | `WEARLY_BIND_HOST` | 默认 `127.0.0.1`。容器中的私有生产网络使用 `0.0.0.0`。 |
 | `WEARLY_CUTOUT_URL` | 录入或换照必需，填写抠图服务的完整内部地址，例如 `http://127.0.0.1:7000/cutout`。留空仍可查看已有单品。 |
@@ -43,7 +45,7 @@ npm --prefix apps/api run migrate
 npm --prefix apps/api start
 ```
 
-迁移创建生产库和表。API 首次启动会初始化共享衣橱。反向代理通过 HTTPS 提供 H5 并将 `/api` 转发至 `127.0.0.1:$PORT`，保留外部 `Host` 和浏览器发送的 `Origin`。入口需要限制为获准用户访问，覆盖 H5、API 和照片。来源校验只用于约束浏览器请求。
+迁移创建生产库和表。API 首次启动会初始化共享衣橱。反向代理通过 HTTPS 提供 H5 并将 `/api` 转发至 `127.0.0.1:$PORT`，保留外部 `Host`、`Origin` 与 `X-Forwarded-For`。API 通过共享口令与长期 `HttpOnly` 会话 Cookie 保护全部 `/api` 接口和照片直链，来源校验用于约束浏览器请求。
 
 ## 导入演示数据
 

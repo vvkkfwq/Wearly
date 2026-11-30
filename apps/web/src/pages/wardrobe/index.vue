@@ -122,6 +122,7 @@ import SkeletonGrid from '@/components/SkeletonGrid.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import TagFilterButton from '@/components/TagFilterButton.vue'
 import TagFilterPopup from '@/components/TagFilterPopup.vue'
+import { isUnauthorizedError } from '@/api/http'
 import { listItems } from '@/api/items'
 import { listTags } from '@/api/tags'
 import { CATEGORIES, categoryLabel } from '@/domain/categories'
@@ -207,8 +208,8 @@ async function load() {
   try {
     items.value = await listItems()
     if (!items.value.length) filter.value = 'all'
-  } catch {
-    loadFailed.value = true
+  } catch (error) {
+    if (!isUnauthorizedError(error)) loadFailed.value = true
   }
 }
 

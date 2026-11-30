@@ -206,6 +206,7 @@ import SkeletonGrid from '@/components/SkeletonGrid.vue'
 import TagFilterButton from '@/components/TagFilterButton.vue'
 import TagFilterPopup from '@/components/TagFilterPopup.vue'
 import TagPickerPopup from '@/components/TagPickerPopup.vue'
+import { isUnauthorizedError } from '@/api/http'
 import { listItems } from '@/api/items'
 import { createOutfit, deleteOutfit, getOutfit, type OutfitPatch, updateOutfit } from '@/api/outfits'
 import { listTags } from '@/api/tags'
@@ -246,8 +247,8 @@ async function loadWardrobe() {
   void refreshTags()
   try {
     allItems.value = await listItems()
-  } catch {
-    loadFailed.value = true
+  } catch (error) {
+    if (!isUnauthorizedError(error)) loadFailed.value = true
   }
 }
 
@@ -285,7 +286,8 @@ onLoad(async (query) => {
     selected.value = outfit.itemIds.map((x) => byId.get(x)).filter((i): i is Item => !!i)
     initialItemIds.value = selected.value.map((entry) => entry.id)
     initialLoaded.value = true
-  } catch {
+  } catch (error) {
+    if (isUnauthorizedError(error)) return
     uni.showToast({ title: '搭配加载失败，请重试', icon: 'none' })
     goBack()
   }

@@ -13,7 +13,8 @@
     "seed": "node src/data.ts seed",
     "backup": "node src/data.ts backup",
     "restore": "node src/data.ts restore",
-    "migrate": "node --env-file-if-exists=.env.production src/data.ts migrate"
+    "migrate": "node --env-file-if-exists=.env.production src/data.ts migrate",
+    "hash-passcode": "node src/hash-passcode.ts"
   },
   "dependencies": {
     "express": "^5.3.0",

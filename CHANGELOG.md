@@ -2,6 +2,18 @@
 
 本文件记录 Wearly 的主要版本变更与自托管升级说明，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.2.1] - 2026-11-30
+
+### 新增
+- **应用内极简口令登录**：移除 Caddy 原生 Basic Auth 弹窗，新增暖白轻奢风格的单输入框口令登录页（无需用户名，支持显示/隐藏切换与实时锁定倒计时）。
+- **长期滑动会话 Cookie**：登录成功后下发 180 天 `HttpOnly` + `SameSite=Lax` + `Secure` Cookie（超过 30 天自动滑动续满 180 天），解决 iOS「添加到主屏幕」反复弹窗重登的问题；更换口令后旧会话自动失效。
+- **分级防爆破限流**：单 IP 15 分钟错试 5 次按实际剩余窗口时长锁定（`429`），全站并发校验通过单槽队列限流与 1 次/秒节拍保护，同时确保合法用户从新设备输入正确口令不被锁死。
+- **灵活口令配置**：支持 `.env` 直接填写 `WEARLY_PASSCODE`（生产启动拒绝常见占位词）或使用 `node src/hash-passcode.ts` 生成无 `$` 字符的 `WEARLY_PASSCODE_HASH='scrypt:...'`（两者互斥，同时填写时拒绝启动）。
+
+### 升级注意（自托管）
+- **从旧版（Caddy `basic_auth` / `deploy/users.caddy`）升级必做**：切换或重建容器前，请先在服务器 `~/wearly/.env` 中补上 `WEARLY_PASSCODE=<你的口令>`（或单引号包裹的 `WEARLY_PASSCODE_HASH='scrypt:...'`），保持 `.env` 权限 `0600`。
+- 重建 `web` 与 `api` 容器时需带 `--force-recreate` 以加载精简后的 `deploy/Caddyfile`（`cutout` 无需重建）；验收通过后可安全清理旧的 `deploy/users.caddy`。
+
 ## [0.2.0] - 2026-11-29
 
 ### 新增

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError } from './http'
+import { getSession, login, logout } from './auth'
+import { ApiError, setUnauthorizedHandler } from './http'
 import { createItem, getItem, listItems, replaceItemPhoto, updateItem } from './items'
 import { createOutfit, deleteOutfit, getOutfit, updateOutfit } from './outfits'
 import { createTag, deleteTag, listTags, renameTag } from './tags'
@@ -17,7 +18,10 @@ function stubFetch(...responses: Response[]) {
   return fetchMock
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  setUnauthorizedHandler(null)
+  vi.unstubAllGlobals()
+})
 
 describe('单品 HTTP 客户端', () => {
   it('将品类和归档选项发送给服务端', async () => {
@@ -87,6 +91,33 @@ describe('标签 HTTP 客户端', () => {
       status: 409,
       code: 'tag_exists',
     } satisfies Partial<ApiError>)
+  })
+})
+
+describe('口令认证 HTTP 客户端', () => {
+  it('支持查询会话、口令登录、退出登录，并区分未登录 401 与口令错误 401', async () => {
+    const onUnauth = vi.fn()
+    setUnauthorizedHandler(onUnauth)
+    stubFetch(
+      Response.json({ required: true, authenticated: false }),
+      Response.json({ error: 'invalid_passcode', remainingAttempts: 4 }, { status: 401 }),
+      Response.json({ required: true, authenticated: true }),
+      new Response(null, { status: 204 }),
+      Response.json({ error: 'unauthorized' }, { status: 401 }),
+    )
+
+    await expect(getSession()).resolves.toEqual({ required: true, authenticated: false })
+    await expect(login('bad')).rejects.toMatchObject({
+      status: 401,
+      code: 'invalid_passcode',
+      details: { remainingAttempts: 4 },
+    })
+    expect(onUnauth).not.toHaveBeenCalled()
+
+    await expect(login('2026')).resolves.toEqual({ required: true, authenticated: true })
+    await logout()
+    await expect(listItems()).rejects.toMatchObject({ status: 401, code: 'unauthorized' })
+    expect(onUnauth).toHaveBeenCalledTimes(1)
   })
 })
 

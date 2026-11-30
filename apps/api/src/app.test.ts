@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createApp } from './app.ts'
+import { hashPasscode, parseAuthConfig } from './auth.ts'
 import { openDatabase } from './db.ts'
 
 const jpeg = await readFile(new URL('../test/photo.jpg', import.meta.url))
@@ -282,4 +283,194 @@ test('标签管理、去重排序以及单品与搭配的关联级联', async (t
   assert.equal((await fetch(`${base}/api/tags/${tagCommute.id}`, { method: 'DELETE' })).status, 204)
   assert.deepEqual((await (await fetch(`${base}/api/items/${item1.id}`)).json()).tagIds, [tagCasual.id])
   assert.deepEqual((await (await fetch(`${base}/api/outfits/${outfit.id}`)).json()).tagIds, [])
+})
+
+function rawRequest(
+  url: string,
+  method: string,
+  headers: Record<string, string>,
+  body?: string,
+): Promise<{ status: number | undefined; headers: Record<string, string | string[] | undefined>; text: string }> {
+  return new Promise((resolve, reject) => {
+    const req = request(url, { method, headers }, (res) => {
+      const chunks: Buffer[] = []
+      res.on('data', (chunk: Buffer) => chunks.push(chunk))
+      res.on('end', () => resolve({
+        status: res.statusCode,
+        headers: res.headers,
+        text: Buffer.concat(chunks).toString('utf8'),
+      }))
+    })
+    req.on('error', reject)
+    req.end(body)
+  })
+}
+
+test('共享口令登录、长期 Cookie、防爆破限流以及改口令失效', async (t) => {
+  const db = openDatabase(':memory:', 'test')
+  t.after(() => db.close())
+  const origin = new URL('https://wearly.example.com')
+  const hashed = hashPasscode('2026')
+  const authConfig = parseAuthConfig(undefined, hashed)
+  assert.ok(authConfig)
+
+  const server = createApp(db, tmpdir(), origin, null, authConfig).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server[Symbol.asyncDispose]())
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  const base = `http://127.0.0.1:${address.port}`
+  const baseHeaders = { Host: origin.host, Origin: origin.origin }
+
+  // 未登录：session 可查，但业务接口被拦截
+  const session0Res = await rawRequest(`${base}/api/auth/session`, 'GET', { Host: origin.host })
+  assert.equal(session0Res.status, 200)
+  assert.deepEqual(JSON.parse(session0Res.text), { required: true, authenticated: false })
+  const unauth = await rawRequest(`${base}/api/items`, 'GET', { Host: origin.host })
+  assert.equal(unauth.status, 401)
+  assert.deepEqual(JSON.parse(unauth.text), { error: 'unauthorized' })
+
+  // 同一 IP 连续输错 5 次触发 429 锁定
+  for (let i = 1; i <= 4; i += 1) {
+    const fail = await rawRequest(`${base}/api/auth/login`, 'POST', {
+      ...baseHeaders,
+      'Content-Type': 'application/json',
+      'X-Forwarded-For': '203.0.113.10',
+    }, JSON.stringify({ passcode: 'wrong' }))
+    assert.equal(fail.status, 401)
+    assert.deepEqual(JSON.parse(fail.text), { error: 'invalid_passcode', remainingAttempts: 5 - i })
+  }
+  const locked = await rawRequest(`${base}/api/auth/login`, 'POST', {
+    ...baseHeaders,
+    'Content-Type': 'application/json',
+    'X-Forwarded-For': '203.0.113.10',
+  }, JSON.stringify({ passcode: 'wrong' }))
+  assert.equal(locked.status, 429)
+  assert.ok(Number(locked.headers['retry-after']) > 0)
+
+  // 正常 IP 输入正确口令登录成功并下发 HttpOnly + Secure Cookie
+  const okLogin = await rawRequest(`${base}/api/auth/login`, 'POST', {
+    ...baseHeaders,
+    'Content-Type': 'application/json',
+    'X-Forwarded-For': '203.0.113.20',
+  }, JSON.stringify({ passcode: ' 2026 ' }))
+  assert.equal(okLogin.status, 200)
+  const rawSetCookie = okLogin.headers['set-cookie']
+  const setCookie = Array.isArray(rawSetCookie) ? rawSetCookie[0] : (rawSetCookie ?? '')
+  assert.match(setCookie, /^wearly_session=[^;]+/)
+  assert.match(setCookie, /HttpOnly/)
+  assert.match(setCookie, /Secure/)
+  assert.match(setCookie, /SameSite=Lax/)
+  const cookieHeader = setCookie.split(';')[0]
+
+  // 携带 Cookie 访问业务接口成功
+  const authedItems = await rawRequest(`${base}/api/items`, 'GET', { Host: origin.host, Cookie: cookieHeader })
+  assert.equal(authedItems.status, 200)
+  const authedSession = await rawRequest(`${base}/api/auth/session`, 'GET', { Host: origin.host, Cookie: cookieHeader })
+  assert.deepEqual(JSON.parse(authedSession.text), { required: true, authenticated: true })
+
+  // 退出登录清除 Cookie
+  const loggedOut = await rawRequest(`${base}/api/auth/logout`, 'POST', { ...baseHeaders, Cookie: cookieHeader })
+  assert.equal(loggedOut.status, 204)
+  const clearCookie = Array.isArray(loggedOut.headers['set-cookie'])
+    ? loggedOut.headers['set-cookie'][0]
+    : (loggedOut.headers['set-cookie'] ?? '')
+  assert.match(clearCookie, /Max-Age=0/)
+
+  // 更换口令重启后，旧 Cookie 自动失效
+  const rotatedConfig = parseAuthConfig('9999', undefined)
+  const restarted = createApp(db, tmpdir(), origin, null, rotatedConfig).listen(0, '127.0.0.1')
+  await once(restarted, 'listening')
+  t.after(() => restarted[Symbol.asyncDispose]())
+  const restartedAddr = restarted.address()
+  assert.ok(restartedAddr && typeof restartedAddr === 'object')
+  const staleRes = await rawRequest(`http://127.0.0.1:${restartedAddr.port}/api/items`, 'GET', {
+    Host: origin.host,
+    Cookie: cookieHeader,
+  })
+  assert.equal(staleRes.status, 401)
+})
+
+test('生产拒绝占位口令与双配置冲突、哈希无 $ 字符、多 IP 错试受并发与节拍约束但不锁合法用户且锁定返回剩余窗口时长', async (t) => {
+  assert.throws(() => parseAuthConfig('change-me', undefined, { production: true }), /placeholder/)
+  assert.throws(() => parseAuthConfig('Change-Me', undefined, { production: true }), /placeholder/)
+  assert.throws(() => parseAuthConfig('password', undefined, { production: true }), /placeholder/)
+
+  const hash = hashPasscode('8848')
+  assert.ok(!hash.includes('$'))
+  assert.match(hash, /^scrypt:[0-9a-f]{32}:[0-9a-f]{64}$/)
+  // 兼容旧的 $ 分隔格式
+  assert.ok(parseAuthConfig(undefined, hash.replaceAll(':', '$')))
+  // 明文与哈希同时配置时拒绝启动，避免旧哈希静默覆盖新明文口令
+  assert.throws(() => parseAuthConfig('9999', hash), /only one of/)
+
+  const db = openDatabase(':memory:', 'test')
+  t.after(() => db.close())
+  const origin = new URL('https://wearly.example.com')
+  let fakeNow = Date.parse('2026-11-30T00:00:00Z')
+  const authConfig = parseAuthConfig(undefined, hash, { production: true })
+  assert.ok(authConfig)
+
+  const server = createApp(db, tmpdir(), origin, null, authConfig, {
+    now: () => fakeNow,
+    globalVerifyIntervalMs: 60,
+    maxPendingLogins: 2,
+  }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server[Symbol.asyncDispose]())
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  const base = `http://127.0.0.1:${address.port}`
+  const baseHeaders = { Host: origin.host, Origin: origin.origin, 'Content-Type': 'application/json' }
+
+  // 先用 20 个不同 IP 触发全局校验节拍保护
+  for (let i = 1; i <= 20; i += 1) {
+    const res = await rawRequest(`${base}/api/auth/login`, 'POST', {
+      ...baseHeaders,
+      'X-Forwarded-For': `198.51.100.${i}`,
+    }, JSON.stringify({ passcode: 'wrong' }))
+    assert.equal(res.status, 401)
+  }
+
+  // 并发发 5 个不同 IP 请求：超出 maxPendingLogins=2 的请求会被立刻 429 限流，且进入队列的校验受节拍约束
+  const burstStarted = Date.now()
+  const burst = await Promise.all([21, 22, 23, 24, 25].map((i) => rawRequest(`${base}/api/auth/login`, 'POST', {
+    ...baseHeaders,
+    'X-Forwarded-For': `198.51.100.${i}`,
+  }, JSON.stringify({ passcode: 'wrong' }))))
+  const burstElapsed = Date.now() - burstStarted
+  assert.ok(burst.some((res) => res.status === 429))
+  assert.ok(burst.filter((res) => res.status === 401).length <= 2)
+  assert.ok(burstElapsed >= 50)
+
+  // 即使处于全局节拍保护期，新 IP 输入正确口令仍可正常登录
+  const ownerLogin = await rawRequest(`${base}/api/auth/login`, 'POST', {
+    ...baseHeaders,
+    'X-Forwarded-For': '203.0.113.99',
+  }, JSON.stringify({ passcode: '8848' }))
+  assert.equal(ownerLogin.status, 200)
+
+  // 单 IP 第 1 次错试发生在 t=0，第 5 次错试发生在 t=10 分钟后，返回实际剩余 300 秒
+  const attackerIp = '203.0.113.77'
+  const firstFail = await rawRequest(`${base}/api/auth/login`, 'POST', {
+    ...baseHeaders,
+    'X-Forwarded-For': attackerIp,
+  }, JSON.stringify({ passcode: 'wrong' }))
+  assert.equal(firstFail.status, 401)
+
+  fakeNow += 10 * 60 * 1000
+  for (let i = 0; i < 3; i += 1) {
+    const res = await rawRequest(`${base}/api/auth/login`, 'POST', {
+      ...baseHeaders,
+      'X-Forwarded-For': attackerIp,
+    }, JSON.stringify({ passcode: 'wrong' }))
+    assert.equal(res.status, 401)
+  }
+  const fifthFail = await rawRequest(`${base}/api/auth/login`, 'POST', {
+    ...baseHeaders,
+    'X-Forwarded-For': attackerIp,
+  }, JSON.stringify({ passcode: 'wrong' }))
+  assert.equal(fifthFail.status, 429)
+  assert.equal(JSON.parse(fifthFail.text).retryAfterSeconds, 300)
+  assert.equal(fifthFail.headers['retry-after'], '300')
 })

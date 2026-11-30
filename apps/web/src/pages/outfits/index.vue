@@ -125,6 +125,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import SkeletonCards from '@/components/SkeletonCards.vue'
 import TagFilterButton from '@/components/TagFilterButton.vue'
 import TagFilterPopup from '@/components/TagFilterPopup.vue'
+import { isUnauthorizedError } from '@/api/http'
 import { listItems } from '@/api/items'
 import { listOutfits, updateOutfit } from '@/api/outfits'
 import { listTags } from '@/api/tags'
@@ -161,8 +162,8 @@ async function load() {
       return
     }
     outfits.value = orderedOutfits(list)
-  } catch {
-    loadFailed.value = true
+  } catch (error) {
+    if (!isUnauthorizedError(error)) loadFailed.value = true
   }
 }
 

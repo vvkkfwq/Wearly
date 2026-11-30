@@ -3,6 +3,7 @@ import { isIP } from 'node:net'
 import type { DatabaseSync } from 'node:sqlite'
 import express, { type ErrorRequestHandler, type RequestHandler, type Response } from 'express'
 import multer from 'multer'
+import { type AuthConfig, type AuthRuntimeOptions, registerAuth } from './auth.ts'
 import { createCutoutWorker } from './cutouts.ts'
 import { LOCAL_WARDROBE_ID, transaction } from './db.ts'
 import { registerOutfits } from './outfits.ts'
@@ -52,7 +53,12 @@ const validatePhoto: RequestHandler = (req, res, next) => {
 }
 
 export function createApp(
-  db: DatabaseSync, imageDirectory: string, publicOrigin: URL | null = null, cutoutUrl: URL | null = null,
+  db: DatabaseSync,
+  imageDirectory: string,
+  publicOrigin: URL | null = null,
+  cutoutUrl: URL | null = null,
+  authConfig: AuthConfig | null = null,
+  authOptions?: AuthRuntimeOptions,
 ) {
   const app = express()
   const cutouts = createCutoutWorker(db, imageDirectory, cutoutUrl)
@@ -126,6 +132,7 @@ export function createApp(
     next()
   })
   app.use('/api', express.json({ limit: '16kb' }))
+  registerAuth(app, db, authConfig, publicOrigin !== null, authOptions)
 
   const listItems = db.prepare(`
     SELECT * FROM items

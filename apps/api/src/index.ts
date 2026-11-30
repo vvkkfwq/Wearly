@@ -1,9 +1,17 @@
 import { createApp } from './app.ts'
+import { parseAuthConfig } from './auth.ts'
 import { demoDirectory, prepareDataDirectory, prepareProductionDirectory } from './data-paths.ts'
 import { LOCAL_WARDROBE_ID, openDatabase } from './db.ts'
 
 const production = process.argv[2] === 'production'
-const { NODE_ENV, WEARLY_DATA_DIR, WEARLY_PUBLIC_ORIGIN, WEARLY_CUTOUT_URL } = process.env
+const {
+  NODE_ENV,
+  WEARLY_DATA_DIR,
+  WEARLY_PUBLIC_ORIGIN,
+  WEARLY_CUTOUT_URL,
+  WEARLY_PASSCODE,
+  WEARLY_PASSCODE_HASH,
+} = process.env
 if (production && NODE_ENV !== 'production') {
   throw new Error('Production start requires NODE_ENV=production')
 }
@@ -29,6 +37,10 @@ if (WEARLY_CUTOUT_URL && (!cutoutUrl || !['http:', 'https:'].includes(cutoutUrl.
   cutoutUrl.username || cutoutUrl.password || cutoutUrl.hash)) {
   throw new Error('WEARLY_CUTOUT_URL must be the HTTP(S) cutout endpoint, for example http://127.0.0.1:7000/cutout')
 }
+const authConfig = parseAuthConfig(WEARLY_PASSCODE, WEARLY_PASSCODE_HASH, { production })
+if (production && !authConfig) {
+  throw new Error('Production start requires WEARLY_PASSCODE or WEARLY_PASSCODE_HASH')
+}
 
 const { database, photos } = production
   ? prepareProductionDirectory(WEARLY_DATA_DIR)
@@ -36,7 +48,7 @@ const { database, photos } = production
 const db = openDatabase(database, production ? 'production' : 'demo')
 if (production) db.prepare('INSERT OR IGNORE INTO wardrobes (id) VALUES (?)').run(LOCAL_WARDROBE_ID)
 
-const server = createApp(db, photos, publicOrigin, cutoutUrl).listen(Number(port), host, () => {
+const server = createApp(db, photos, publicOrigin, cutoutUrl, authConfig).listen(Number(port), host, () => {
   console.log(`Wearly API listening on http://${host}:${Number(port)}`)
 })
 process.once('SIGTERM', () => server.close())

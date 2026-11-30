@@ -15,12 +15,6 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      - type: bind
-        source: ./deploy/users.caddy
-        target: /etc/caddy/users.caddy
-        read_only: true
-        bind:
-          create_host_path: false
       - certificates:/data
       - caddy-config:/config
     networks: [edge, private]
@@ -38,6 +32,8 @@ services:
       WEARLY_DATA_DIR: /var/lib/wearly/data
       WEARLY_PUBLIC_ORIGIN: https://${WEARLY_DOMAIN:?Set WEARLY_DOMAIN in the deployment .env file}
       WEARLY_CUTOUT_URL: http://cutout:7000/cutout
+      WEARLY_PASSCODE: ${WEARLY_PASSCODE:-}
+      WEARLY_PASSCODE_HASH: ${WEARLY_PASSCODE_HASH:-}
     volumes:
       - type: bind
         source: ${WEARLY_STATE_DIR:-/srv/wearly}

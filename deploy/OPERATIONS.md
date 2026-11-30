@@ -1,6 +1,6 @@
 # Wearly 运维手册
 
-适用于已经上线的单台 Linux + Docker Compose 部署。首次配置域名、共享账号和容器见 [上线手册](README.md)。命令以 `ubuntu` 用户、`~/wearly` 代码目录和 `/srv/wearly` 主机数据目录为例。请按实际登录用户和 `.env` 中的 `WEARLY_STATE_DIR` 调整示例。容器内数据路径统一为 `/var/lib/wearly`。
+适用于已经上线的单台 Linux + Docker Compose 部署。首次配置域名、共享口令和容器见 [上线手册](README.md)。命令以 `ubuntu` 用户、`~/wearly` 代码目录和 `/srv/wearly` 主机数据目录为例。请按实际登录用户和 `.env` 中的 `WEARLY_STATE_DIR` 调整示例。容器内数据路径统一为 `/var/lib/wearly`。
 
 ## 日常巡检
 
@@ -14,7 +14,7 @@ df -h /srv/wearly
 ```
 
 - `web` 应处于运行状态。`api` 和 `cutout` 应显示 `healthy`。
-- 用手机无痕窗口打开站点，应出现登录弹窗。登录后能看到衣橱和已有照片。需要检查抠图时，选一张照片进入预览，看到成图后返回，衣橱数据会保持原样。
+- 用手机无痕窗口打开站点，应进入口令登录页。输入口令登录后能看到衣橱和已有照片。需要检查抠图时，选一张照片进入预览，看到成图后返回，衣橱数据会保持原样。
 - `df` 显示数据盘的剩余空间。空间偏紧时，先用 `sudo docker system df` 和 `du -sh /srv/wearly/data /srv/wearly/backups` 找出占用来源。保留生产数据和仍需使用的备份。
 
 需要跟踪实时日志时，用 `sudo docker compose logs -f --tail=80 api`，按 `Ctrl+C` 退出日志查看。需要重启单个服务时，用 `sudo docker compose restart api`，再查 `ps` 等它恢复健康。
@@ -39,7 +39,7 @@ install -d -m 0700 "$HOME/wearly-backups"
 scp -r "$deploy_host:/srv/wearly/backups/$snapshot" "$HOME/wearly-backups/"
 ```
 
-备份目录包含衣物照片，请放在私人位置。下载成功后应能看到 `snapshot.json`、`wearly.sqlite` 和 `photos/`。定期在临时目录执行一次恢复验证，确认照片和 SQLite 都能通过校验。服务器的 `.env` 和 `deploy/users.caddy` 单独保管，共享账号的原密码留在密码管理器或本机。
+备份目录包含衣物照片，请放在私人位置。下载成功后应能看到 `snapshot.json`、`wearly.sqlite` 和 `photos/`。定期在临时目录执行一次恢复验证，确认照片和 SQLite 都能通过校验。服务器的 `.env`（包含域名与共享口令配置）请单独保管。
 
 ## 更新代码
 
@@ -56,7 +56,9 @@ scp -r "$deploy_host:/srv/wearly/backups/$snapshot" "$HOME/wearly-backups/"
 )
 ```
 
-若服务器有 Git 工作区，在 `~/wearly` 用 `git rev-parse HEAD` 记下当前提交，再执行 `git pull --ff-only && sudo docker compose up -d --build --force-recreate --wait`。`--force-recreate` 会重新挂载随仓库更新的 Caddy 配置。若服务器上是通过 `git archive` 上传的代码，按下面步骤分阶段更新。
+> **从旧版（Caddy `basic_auth` / `deploy/users.caddy`）升级必做**：无论走下面的 Git 拉取还是归档部署，**在切换或重启容器前**，都必须先在 `.env` 中补充 `WEARLY_PASSCODE=<你的口令>`（或使用单引号包裹的 `WEARLY_PASSCODE_HASH='scrypt:...'`），否则新版 `api` 容器会因缺少口令配置启动失败。升级验收通过后，旧的 `deploy/users.caddy` 不再被挂载，可按需删除。
+
+若服务器有 Git 工作区，先确认 `~/wearly/.env` 已配置 `WEARLY_PASSCODE`（或 `WEARLY_PASSCODE_HASH`），再用 `git rev-parse HEAD` 记下当前提交，再执行 `git pull --ff-only && sudo docker compose up -d --build --force-recreate --wait`。`--force-recreate` 会重新挂载随仓库更新的 Caddy 配置。若服务器上是通过 `git archive` 上传的代码，按下面步骤分阶段更新。
 
 先在 **本机的 Wearly 仓库** 确认要部署的提交。`git archive HEAD` 只打包当前已提交的内容。将归档解包到全新的 `~/wearly.next`，可避免沿用已经删除的源码文件。`tar -xpf` 保留归档中的文件权限，供容器运行用户读取。
 
@@ -71,12 +73,11 @@ git rev-parse --short HEAD
 )
 ```
 
-然后在服务器上将部署配置复制到新目录。下面的命令构建前端和 API，沿用已运行的抠图镜像。如果改了抠图的运行代码、镜像或依赖，将 `cutout` 一起加到 `build` 命令。
+然后在服务器上将部署配置复制到新目录。如果从旧版升级，请同步编辑 `$HOME/wearly.next/.env` 补上 `WEARLY_PASSCODE`（或 `WEARLY_PASSCODE_HASH='scrypt:...'`）。下面的命令构建前端和 API，沿用已运行的抠图镜像。如果改了抠图的运行代码、镜像或依赖，将 `cutout` 一起加到 `build` 命令。
 
 ```sh
 cd "$HOME/wearly" &&
   install -m 0600 .env "$HOME/wearly.next/.env" &&
-  install -m 0600 deploy/users.caddy "$HOME/wearly.next/deploy/users.caddy" &&
   cd "$HOME/wearly.next" &&
   sudo docker compose config --quiet &&
   sudo docker compose build web api
@@ -98,7 +99,7 @@ cd "$HOME" && test ! -e "$previous" &&
 
 ### 回退版本
 
-先确认旧版能读当前数据库。如需恢复更新前的快照，按下节操作。归档部署时切回上一份 `wearly.previous.*` 目录，Git 部署时切回之前记下的提交。保留当前生效的账号文件，再把回退镜像重新标为 `latest`。切回代码后在 `~/wearly` 执行：
+先确认旧版能读当前数据库。如需恢复更新前的快照，按下节操作。归档部署时切回上一份 `wearly.previous.*` 目录，Git 部署时切回之前记下的提交。保留当前生效的 `.env` 配置（若回退到更早的 Caddy Basic Auth 版本，还需保留 `deploy/users.caddy`），再把回退镜像重新标为 `latest`。切回代码后在 `~/wearly` 执行：
 
 ```sh
 (
@@ -144,18 +145,22 @@ test -d "/srv/wearly/$restored" && test ! -e "/srv/wearly/$previous" &&
 
 恢复后检查已有单品、照片和搭配。若切换中的移动失败，先检查两个目录的位置，把保留的生产目录移回 `/srv/wearly/data` 后再启动 API。
 
-## 更换共享密码
+## 更换共享口令
 
-在 `~/wearly` 运行 `sudo docker run --rm -it caddy:2-alpine caddy hash-password`，输入新密码并复制输出的哈希。把 `deploy/users.caddy` 中 `wearly` 后面的哈希换成新值，保持文件权限为 `0600`。建议先将旧文件留在仓库外的私人目录，方便配置出错时恢复。
+`WEARLY_PASSCODE` 与 `WEARLY_PASSCODE_HASH` 互斥，`.env` 中**只能保留其中一个**（同时填写两个会导致 API 拒绝启动）：
+
+- 使用明文口令：在 `~/wearly/.env` 修改 `WEARLY_PASSCODE` 为新口令，并**清空或删除旧的 `WEARLY_PASSCODE_HASH`**。
+- 使用哈希口令：运行 `sudo docker compose run --rm --no-deps api node src/hash-passcode.ts`，把输出的单引号行 `WEARLY_PASSCODE_HASH='scrypt:...'` 粘贴进 `.env`，并**清空或删除旧的 `WEARLY_PASSCODE`**。
+
+保持 `.env` 权限为 `0600`，然后重建 `api` 容器即可生效。更换口令后，旧设备上的会话 Cookie 会自动失效，需要重新输入新口令登录。
 
 ```sh
-sudo chmod 0600 deploy/users.caddy
-sudo docker compose run --rm --no-deps --entrypoint caddy web validate \
-  --config /etc/caddy/Caddyfile --adapter caddyfile &&
-  sudo docker compose up -d --no-build --no-deps --force-recreate web
+cd "$HOME/wearly"
+chmod 0600 .env
+sudo docker compose up -d --no-build --no-deps --force-recreate api
 ```
 
-用无痕窗口验证新密码，再更新本机保存的原密码。普通浏览器窗口可能暂时复用旧的登录凭据。
+用无痕窗口验证新口令登录，确认旧口令已被拒绝。
 
 ## 故障排查
 
@@ -163,7 +168,8 @@ sudo docker compose run --rm --no-deps --entrypoint caddy web validate \
 | --- | --- |
 | 构建镜像时卡在下载 | 看 `docker compose build` 的输出，区分是容器基础镜像、npm 包、PyPI 包还是抠图模型下载失败。 |
 | 网页打不开或报证书错误 | 核对 DNS 和云服务器入站 TCP 80、443。用 `sudo docker compose logs --tail=100 web` 查看 Caddy 是否已签发证书。 |
-| 请求首页收到 `401` | 未登录时这是正常的。登录仍返回 `401` 时，用无痕窗口重试，再检查 `deploy/users.caddy`。 |
+| 接口返回 `401` 或跳回登录页 | 未登录或更换口令后这是正常的。确认 `.env` 中 `WEARLY_PASSCODE`（或 `WEARLY_PASSCODE_HASH`）已配置且已重建 `api`。 |
+| 登录提示尝试次数过多（`429`） | 防爆破限流已触发（15 分钟内连续输错 5 次），等待锁定时间结束或核对口令后重试。 |
 | 页面能打开，衣橱加载失败 | 看 `sudo docker compose ps` 和 `sudo docker compose logs --tail=100 api`，确认 API 健康、数据盘可写。 |
 | 衣橱可看，照片预览失败 | 看 `sudo docker compose logs --tail=100 cutout api`。确认模型就绪后重新选图或点重试。 |
 | 容器处于 `exited` 或 `unhealthy` | 先看对应服务的日志。修复原因后，用 `sudo docker compose up -d --no-build --wait` 启动已有镜像。 |

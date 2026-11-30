@@ -145,6 +145,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
+import { isUnauthorizedError } from '@/api/http'
 import { getItem, listItems, replaceItemPhoto, retryItemCutout, updateItem } from '@/api/items'
 import { listOutfits } from '@/api/outfits'
 import { listTags } from '@/api/tags'
@@ -242,7 +243,8 @@ async function load() {
     item.value = found
     itemsById.value = new Map(allItems.map((entry) => [entry.id, entry]))
     usedIn.value = outfits.filter((o) => o.itemIds.includes(found.id))
-  } catch {
+  } catch (error) {
+    if (isUnauthorizedError(error)) return
     uni.showToast({ title: '单品加载失败，请重试', icon: 'none' })
     goBack()
   }

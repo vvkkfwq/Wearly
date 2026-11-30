@@ -150,6 +150,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import GarmentImage from '@/components/GarmentImage.vue'
 import OutfitPuzzle from '@/components/OutfitPuzzle.vue'
 import TagPickerPopup from '@/components/TagPickerPopup.vue'
+import { isUnauthorizedError } from '@/api/http'
 import { listItems } from '@/api/items'
 import { deleteOutfit, getOutfit, updateOutfit } from '@/api/outfits'
 import { listTags } from '@/api/tags'
@@ -216,8 +217,8 @@ async function load() {
     items.value = found.itemIds
       .map((itemId) => byId.get(itemId))
       .filter((entry): entry is Item => Boolean(entry))
-  } catch {
-    loadFailed.value = true
+  } catch (error) {
+    if (!isUnauthorizedError(error)) loadFailed.value = true
   }
 }
 

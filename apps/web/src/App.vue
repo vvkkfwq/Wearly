@@ -1,5 +1,29 @@
 <script lang="ts">
-export default {}
+import { setUnauthorizedHandler } from '@/api/http'
+
+let redirectingToLogin = false
+
+function redirectToLogin() {
+  if (redirectingToLogin) return
+  const pages = getCurrentPages()
+  const current = pages[pages.length - 1]?.route
+  if (current === 'pages/login/index') return
+  redirectingToLogin = true
+  uni.reLaunch({
+    url: '/pages/login/index',
+    complete: () => {
+      window.setTimeout(() => {
+        redirectingToLogin = false
+      }, 300)
+    },
+  })
+}
+
+export default {
+  onLaunch() {
+    setUnauthorizedHandler(redirectToLogin)
+  },
+}
 </script>
 
 <style lang="scss">
