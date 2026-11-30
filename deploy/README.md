@@ -34,7 +34,7 @@
 
 | 服务 | 验收 |
 | --- | --- |
-| H5 / Caddy | 在无痕窗口访问首页、`/api/items` 和上传后的照片直链，均应要求登录。两台手机使用共享账号登录，应看到同一个衣橱。 |
+| H5 / Caddy | 在无痕窗口访问首页、`/api/items` 和上传后的照片直链，均应要求登录；`/apple-touch-icon.png` 和 `/manifest.webmanifest` 应直接可访问，用于手机「添加到主屏幕」。两台手机使用共享账号登录，应看到同一个衣橱。 |
 | 衣橱 API | 第一次登录的衣橱为空。用一台手机完成录入，另一台能看到单品和照片。`docker compose restart api` 后再打开照片，内容仍应可读。 |
 | 抠图服务 | `docker compose ps` 中 `cutout` 应显示 `healthy`。录入时看到照片预览自动变为透明成图。停掉 `cutout` 后用一张新的照片试录，失败时应保留原有数据且不新增单品。运行 `docker compose start cutout` 恢复服务后，在原页面重试。 |
 
