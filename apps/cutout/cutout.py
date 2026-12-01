@@ -17,8 +17,8 @@ ALPHA_NOISE_THRESHOLD = 8
 ALPHA_BOUNDS_THRESHOLD = 16
 OPAQUE_ALPHA_THRESHOLD = 240
 DECONTAMINATE_RADIUS_PX = 6
-MAX_SPECK_AREA_PX = 64
-MIN_ISLAND_LARGEST_RATIO = 0.002
+MAX_ISOLATED_ISLAND_AREA_PX = 4096
+ISOLATED_ISLAND_MAX_RATIO = 0.015
 ISOLATED_SPECK_DISTANCE_PX = 12.0
 PADDING_RATIO = 0.05
 WEBP_QUALITY = 92
@@ -67,8 +67,10 @@ def load_model() -> BaseSession:
 
 
 def clean_small_islands(alpha_u8: np.ndarray) -> np.ndarray:
-    """Drop only tiny, spatially isolated specks while preserving thin straps, small subjects,
-    and multi-part items such as a pair of shoes."""
+    """Drop spatially isolated specks and small detached watermark fragments based on
+    mask pixel area (< min(4096 px, 1.5% of largest component)), Euclidean distance
+    (> 12 px from retained components), and soft-alpha (>= 8) connectivity, while
+    preserving thin straps, small subjects, and multi-part items such as pairs of shoes."""
     cleaned = alpha_u8.copy()
     cleaned[cleaned < ALPHA_NOISE_THRESHOLD] = 0
 
@@ -86,10 +88,11 @@ def clean_small_islands(alpha_u8: np.ndarray) -> np.ndarray:
     largest_label = int(np.argmax(counts))
     largest_area = int(counts[largest_label])
 
-    # Never drop the largest component (prevents emptying tiny masks), and only consider
-    # components that are both tiny in absolute pixels and tiny relative to the main subject.
+    # Never drop the largest component (prevents emptying tiny masks), and only drop
+    # spatially isolated islands that are small relative to the main garment (e.g. specks
+    # and detached store watermark letters) while preserving pairs of shoes/earrings.
     speck_threshold = min(
-        MAX_SPECK_AREA_PX, int(largest_area * MIN_ISLAND_LARGEST_RATIO)
+        MAX_ISOLATED_ISLAND_AREA_PX, int(largest_area * ISOLATED_ISLAND_MAX_RATIO)
     )
     if speck_threshold <= 0:
         return cleaned

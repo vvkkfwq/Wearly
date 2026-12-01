@@ -112,6 +112,42 @@ class PostProcessingTests(unittest.TestCase):
         self.assertEqual(int(cleaned[500, 500]), 255)
         self.assertEqual(int(cleaned[0:200, 0:200].max()), 0)
 
+    def test_clean_small_islands_removes_distant_watermark_letters_and_preserves_earring_pair(self):
+        # 1) Garment with a row of distant watermark letters (300 px each, 30 px below hem)
+        alpha = np.zeros((1024, 1024), dtype=np.uint8)
+        alpha[160:760, 312:712] = 255  # 240,000 px garment
+        for i in range(12):
+            x0 = 260 + i * 42
+            alpha[790:810, x0 : x0 + 15] = 230  # 300 px letter block
+            alpha[789:811, x0 - 1 : x0 + 16] = np.maximum(
+                alpha[789:811, x0 - 1 : x0 + 16], 12
+            )
+        cleaned = clean_small_islands(alpha)
+        self.assertEqual(int((cleaned[160:760, 312:712] == 255).sum()), 600 * 400)
+        self.assertEqual(int(cleaned[785:820, :].max()), 0)
+
+        # 2) Pair of small earrings (800 px each, 180 px apart) must both survive
+        earrings = np.zeros((400, 400), dtype=np.uint8)
+        earrings[180:220, 80:100] = 255
+        earrings[180:220, 280:300] = 255
+        cleaned_earrings = clean_small_islands(earrings)
+        self.assertEqual(int((cleaned_earrings[180:220, 80:100] == 255).sum()), 800)
+        self.assertEqual(int((cleaned_earrings[180:220, 280:300] == 255).sum()), 800)
+
+        # 3) Large secondary accessory (>= 4096 px cap) stays protected even when far away
+        coat_and_accessory = np.zeros((1024, 1024), dtype=np.uint8)
+        coat_and_accessory[100:900, 100:600] = 255  # 400,000 px coat
+        coat_and_accessory[700:770, 750:820] = 255  # 4,900 px accessory
+        cleaned_coat = clean_small_islands(coat_and_accessory)
+        self.assertEqual(int((cleaned_coat[700:770, 750:820] == 255).sum()), 4900)
+
+        # 4) Boundary guard: fragment within <= 12 px of the garment (row 359 -> row 371) stays protected
+        near_guard = np.zeros((512, 512), dtype=np.uint8)
+        near_guard[100:360, 100:360] = 255  # 67,600 px garment (bottom edge at row 359)
+        near_guard[371:381, 200:220] = 230  # 200 px block at exact 12 px distance
+        cleaned_near = clean_small_islands(near_guard)
+        self.assertEqual(int((cleaned_near[371:381, 200:220] == 230).sum()), 200)
+
     def test_clean_small_islands_never_empties_tiny_masks(self):
         alpha = np.zeros((64, 64), dtype=np.uint8)
         # Two tiny 3x3 (9 px) components at alpha=16
