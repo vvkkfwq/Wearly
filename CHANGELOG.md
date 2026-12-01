@@ -2,7 +2,7 @@
 
 本文件记录 Wearly 的主要版本变更与自托管升级说明，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased]
+## [0.3.0] - 2026-12-01
 
 ### 新增与优化
 
