@@ -1,178 +1,1897 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Wearly · 界面原型</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Wearly · 交互式界面原型（v0.2.1）</title>
   <style>
     :root {
       color-scheme: light;
-      --background: #f7f2e9;
-      --text: #30291d;
-      --muted: #5c5344;
-      --line: #d9cebf;
-      --olive: #454c2c;
-      --display: "Songti SC", "Noto Serif SC", SimSun, Georgia, serif;
+      --page-bg: #F4F3EE;
+      --card-bg: #FFFFFF;
+      --card-border: rgba(24, 24, 27, 0.09);
+      --text: #18181B;
+      --muted: #636260;
+      --subtle: #8C8A86;
+      --brand: #18181B;
+      --on-brand: #FAF9F6;
+      --font-sans: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", system-ui, sans-serif;
+      --font-serif: "Instrument Serif", "Playfair Display", Georgia, "Times New Roman", serif;
     }
 
     * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
     body {
-      margin: 0;
-      background: var(--background);
+      background: var(--page-bg);
       color: var(--text);
-      font: 16px/1.65 -apple-system, "PingFang SC", system-ui, sans-serif;
+      font: 14px/1.5 var(--font-sans);
+      -webkit-font-smoothing: antialiased;
     }
 
-    a { color: var(--olive); text-underline-offset: .22em; }
-    a:focus-visible { outline: 2px solid var(--olive); outline-offset: 4px; }
+    button, input { font-family: inherit; }
 
-    .page { max-width: 1140px; margin: auto; padding: clamp(20px, 5vw, 56px); }
-    h1, h2 { margin: 0; font-family: var(--display); line-height: 1.2; }
-    h1 { font-size: clamp(32px, 5vw, 48px); }
-    h2 { font-size: 27px; }
-    .intro, .description, figcaption span { color: var(--muted); }
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 24px clamp(16px, 4vw, 32px) 48px;
+    }
 
-    nav {
+    .topbar {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px 22px;
-      margin-top: 24px;
-      border-block: 1px solid var(--line);
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--card-border);
     }
 
-    nav a { display: inline-flex; align-items: center; min-height: 44px; }
+    .eyebrow {
+      font: 500 12px/1.2 var(--font-serif);
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--subtle);
+    }
 
-    section { margin-top: 44px; }
-    .description { margin: 7px 0 18px; }
-    .screens {
+    .page-title {
+      margin: 4px 0 0;
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .page-sub {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .top-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .tool-btn {
+      height: 34px;
+      padding: 0 14px;
+      border: 1px solid var(--card-border);
+      border-radius: 999px;
+      background: var(--card-bg);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: opacity 0.15s ease, transform 0.15s ease;
+    }
+    .tool-btn.muted { color: var(--muted); }
+    .tool-btn:hover { opacity: 0.85; }
+    .tool-btn:active { transform: scale(0.97); }
+
+    .screen-nav {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 18px;
+      padding-bottom: 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .screen-nav::-webkit-scrollbar { display: none; }
+
+    .nav-pill {
+      flex: 0 0 auto;
+      height: 34px;
+      padding: 0 15px;
+      border: 1px solid var(--card-border);
+      border-radius: 999px;
+      background: var(--card-bg);
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .nav-pill:hover { color: var(--text); }
+    .nav-pill.active {
+      border-color: var(--brand);
+      background: var(--brand);
+      color: var(--on-brand);
+    }
+
+    .layout {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 234px), 1fr));
-      gap: 24px 18px;
+      grid-template-columns: 414px minmax(0, 1fr);
+      gap: 28px;
       align-items: start;
+      margin-top: 20px;
     }
 
-    figure { margin: 0; width: 100%; max-width: 350px; }
-    figure a {
-      display: block;
+    @media (max-width: 920px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+
+    .phone-stage {
+      display: flex;
+      justify-content: center;
+    }
+
+    .phone-bezel {
+      padding: 12px;
+      border-radius: 44px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      box-shadow: 0 20px 50px rgba(24, 24, 27, 0.10), 0 2px 8px rgba(24, 24, 27, 0.05);
+    }
+
+    /* Wearly 真实设计变量作用域 */
+    .wearly-phone {
+      --w-bg: #FAF9F6;
+      --w-surface: #FFFFFF;
+      --w-canvas: #F1EFEA;
+      --w-glass: rgba(250, 249, 246, 0.88);
+      --w-line: rgba(24, 24, 27, 0.08);
+      --w-line-strong: rgba(24, 24, 27, 0.14);
+      --w-ink: #18181B;
+      --w-ink-2: #636260;
+      --w-ink-3: #9A9895;
+      --w-brand: #18181B;
+      --w-on-brand: #FAF9F6;
+      --w-accent: #C84B31;
+      --w-accent-soft: rgba(200, 75, 49, 0.10);
+      --w-shadow-xs: 0 1px 3px rgba(24, 24, 27, 0.04);
+      --w-shadow-sm: 0 4px 14px rgba(24, 24, 27, 0.05);
+      --w-shadow-float: 0 12px 32px rgba(24, 24, 27, 0.14), 0 2px 6px rgba(24, 24, 27, 0.06);
+
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      width: 390px;
+      max-width: calc(100vw - 48px);
+      height: 770px;
+      border-radius: 34px;
       overflow: hidden;
-      border: 1px solid var(--line);
-      border-radius: 13px;
-      background: var(--background);
+      border: 1px solid rgba(24, 24, 27, 0.10);
+      background: var(--w-bg);
+      color: var(--w-ink);
+      user-select: none;
     }
 
-    figure img { display: block; width: 100%; height: auto; }
-    figcaption { padding: 9px 1px 0; font-size: 14px; }
-    figcaption strong { display: block; font: 600 18px/1.5 var(--display); }
+    .status-bar {
+      flex: 0 0 auto;
+      height: 36px;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--w-bg);
+    }
+
+    .dynamic-island {
+      width: 94px;
+      height: 20px;
+      border-radius: 999px;
+      background: #111113;
+    }
+
+    .status-icons {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .viewport {
+      position: relative;
+      flex: 1;
+      overflow-y: auto;
+      scrollbar-width: none;
+      background: var(--w-bg);
+    }
+    .viewport::-webkit-scrollbar { display: none; }
+
+    .w-scroll {
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .w-scroll::-webkit-scrollbar { display: none; }
+
+    .w-garment-surface {
+      background-color: var(--w-canvas);
+      background-image: radial-gradient(circle at 50% 32%, #F7F6F2 0%, #EFECE6 100%);
+    }
+
+    .w-garment-shadow {
+      width: 100%;
+      height: 100%;
+      display: block;
+      filter: drop-shadow(0 6px 10px rgba(24, 24, 27, 0.11)) drop-shadow(0 1px 2px rgba(24, 24, 27, 0.06));
+    }
+
+    .w-screen { padding: 0 16px 28px; }
+    .w-screen.with-dock { padding-bottom: 96px; }
+
+    .w-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      padding: 12px 0;
+    }
+
+    .w-wordmark {
+      font: 500 12px/1.2 var(--font-serif);
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--w-ink-3);
+      margin-bottom: 4px;
+    }
+
+    .w-heading {
+      margin: 0;
+      font-size: 28px;
+      font-weight: 600;
+      line-height: 1.15;
+      letter-spacing: -0.03em;
+    }
+
+    .w-btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 14px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--w-brand);
+      color: var(--w-on-brand);
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: var(--w-shadow-sm);
+      cursor: pointer;
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+    .w-btn-primary:active { transform: scale(0.96); }
+    .w-btn-primary.lg { height: 46px; font-size: 14px; width: 100%; }
+    .w-btn-primary:disabled { opacity: 0.42; cursor: default; }
+
+    .w-btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 46px;
+      padding: 0 16px;
+      border: 1px solid var(--w-line-strong);
+      border-radius: 999px;
+      background: var(--w-surface);
+      color: var(--w-ink);
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .w-subhead {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 48px;
+    }
+    .w-subhead h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .w-circle-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 999px;
+      border: 1px solid var(--w-line);
+      background: var(--w-surface);
+      color: var(--w-ink);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .w-sticky {
+      position: sticky;
+      top: 0;
+      z-index: 8;
+      margin: 0 -16px;
+      padding: 6px 16px;
+      background: var(--w-glass);
+      backdrop-filter: blur(14px);
+    }
+
+    .w-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .w-between {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .w-tab-pill {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 32px;
+      padding: 0 12px;
+      border: 1px solid var(--w-line);
+      border-radius: 999px;
+      background: var(--w-surface);
+      color: var(--w-ink-2);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .w-tab-pill.sm { height: 28px; padding: 0 10px; font-size: 12px; }
+    .w-tab-pill.on {
+      border-color: var(--w-brand);
+      background: var(--w-brand);
+      color: var(--w-on-brand);
+    }
+    .w-tab-count { font-size: 11px; opacity: 0.65; font-variant-numeric: tabular-nums; }
+
+    .w-meta-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 0;
+    }
+    .w-meta-text {
+      font-size: 13px;
+      color: var(--w-ink-3);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .w-tag-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 34px;
+      padding: 0 12px;
+      border: 1px solid var(--w-line-strong);
+      border-radius: 999px;
+      background: var(--w-surface);
+      color: var(--w-ink);
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: var(--w-shadow-xs);
+      cursor: pointer;
+    }
+    .w-tag-trigger.compact { height: 30px; padding: 0 10px; font-size: 12px; }
+    .w-tag-trigger.on {
+      border-color: var(--w-brand);
+      background: var(--w-brand);
+      color: var(--w-on-brand);
+    }
+    .w-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: rgba(250, 249, 246, 0.22);
+      color: #FAF9F6;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .w-density {
+      display: inline-flex;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 999px;
+      background: var(--w-canvas);
+      border: 1px solid var(--w-line);
+    }
+    .w-density button {
+      width: 28px;
+      height: 24px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--w-ink);
+      display: grid;
+      place-items: center;
+      opacity: 0.45;
+      cursor: pointer;
+    }
+    .w-density button.on {
+      background: var(--w-surface);
+      opacity: 1;
+    }
+
+    .w-segments {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 999px;
+      background: var(--w-canvas);
+      border: 1px solid var(--w-line);
+    }
+    .w-seg {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 30px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--w-ink-2);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .w-seg.on {
+      background: var(--w-surface);
+      color: var(--w-ink);
+      box-shadow: var(--w-shadow-xs);
+    }
+
+    .w-shuffle {
+      height: 34px;
+      padding: 0 10px;
+      border: 1px solid var(--w-line);
+      border-radius: 999px;
+      background: var(--w-surface);
+      color: var(--w-ink-2);
+      display: inline-flex;
+      align-items: center;
+      cursor: pointer;
+    }
+
+    .w-active-strip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 0 10px;
+    }
+    .w-active-chip {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 8px 0 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--w-brand);
+      color: var(--w-on-brand);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .w-clear-chip {
+      flex: 0 0 auto;
+      height: 28px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--w-canvas);
+      color: var(--w-ink-2);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .w-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .w-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+
+    .w-tile-btn {
+      padding: 0;
+      border: 0;
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+      min-width: 0;
+    }
+    .w-tile-box {
+      position: relative;
+      aspect-ratio: 1 / 1;
+      padding: 10%;
+      border-radius: 15px;
+      border: 1px solid var(--w-line);
+      overflow: hidden;
+    }
+    .w-grid-2 .w-tile-box { aspect-ratio: 9 / 10; border-radius: 18px; }
+    .w-tile-box.picked { border-color: var(--w-brand); box-shadow: 0 0 0 1px var(--w-brand); }
+    .w-tile-caption { margin-top: 6px; font-size: 13px; font-weight: 500; color: var(--w-ink-2); }
+
+    .w-check {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      background: var(--w-brand);
+      display: grid;
+      place-items: center;
+    }
+
+    /* 搭配卡片（v0.2.1 留白画册版：无左下角件数角标） */
+    .w-outfit-wrap { position: relative; }
+    .w-outfit-card {
+      position: relative;
+      display: block;
+      width: 100%;
+      aspect-ratio: 4 / 5;
+      padding: 9% 8%;
+      border: 1px solid var(--w-line);
+      border-radius: 20px;
+      overflow: hidden;
+      cursor: pointer;
+    }
+    .w-fav-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.78);
+      background: rgba(255, 255, 255, 0.86);
+      backdrop-filter: blur(8px);
+      display: grid;
+      place-items: center;
+      box-shadow: var(--w-shadow-xs);
+      cursor: pointer;
+      padding: 0;
+    }
+
+    /* Puzzle layout: 上衣外套左上，鞋包配饰左下，下装连衣裙右侧长区 */
+    .pz-split { display: grid; grid-template-columns: 1.08fr 0.92fr; gap: 6px; width: 100%; height: 100%; }
+    .pz-col { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+    .pz-upper { flex: 1.35; min-height: 0; }
+    .pz-lower { flex: 1; min-height: 0; }
+    .pz-full { width: 100%; height: 100%; min-height: 0; }
+    .pz-group { display: flex; align-items: center; justify-content: center; gap: 4px; width: 100%; height: 100%; min-height: 0; min-width: 0; }
+    .pz-item { flex: 1; height: 100%; min-width: 0; display: flex; align-items: center; justify-content: center; }
+
+    .w-hero {
+      margin: 8px auto 0;
+      aspect-ratio: 1 / 1;
+      max-height: 250px;
+      padding: 9%;
+      border-radius: 24px;
+      border: 1px solid var(--w-line);
+      box-shadow: var(--w-shadow-sm);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .w-stage {
+      margin: 6px auto 0;
+      aspect-ratio: 4 / 5;
+      max-height: 290px;
+      padding: 7% 9%;
+      border-radius: 24px;
+      border: 1px solid var(--w-line);
+      box-shadow: var(--w-shadow-sm);
+    }
+
+    .w-info-card {
+      margin-top: 16px;
+      border-radius: 18px;
+      background: var(--w-surface);
+      border: 1px solid var(--w-line);
+      box-shadow: var(--w-shadow-xs);
+      overflow: hidden;
+    }
+    .w-info-row {
+      width: 100%;
+      min-height: 50px;
+      padding: 12px 16px;
+      border: 0;
+      background: transparent;
+      color: var(--w-ink);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .w-info-row + .w-info-row { border-top: 1px solid var(--w-line); }
+    .w-chip-list { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: 1; }
+    .w-tag-chip {
+      display: inline-flex;
+      align-items: center;
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 999px;
+      background: var(--w-canvas);
+      color: var(--w-ink);
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .w-card-box {
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 18px;
+      background: var(--w-surface);
+      border: 1px solid var(--w-line);
+      box-shadow: var(--w-shadow-xs);
+    }
+
+    .w-input-row { display: flex; align-items: center; gap: 8px; }
+    .w-input {
+      flex: 1;
+      min-width: 0;
+      height: 38px;
+      padding: 0 14px;
+      border: 1px solid var(--w-line-strong);
+      border-radius: 999px;
+      background: var(--w-bg);
+      color: var(--w-ink);
+      font-size: 13px;
+      outline: none;
+    }
+    .w-input:focus { border-color: var(--w-brand); background: var(--w-surface); }
+
+    .w-pills-wrap { display: flex; flex-wrap: wrap; gap: 8px; }
+    .w-pill-opt {
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid var(--w-line-strong);
+      background: var(--w-surface);
+      color: var(--w-ink);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .w-pill-opt.dashed { border-style: dashed; background: var(--w-bg); color: var(--w-ink-2); }
+    .w-pill-opt.on { border-style: solid; border-color: var(--w-brand); background: var(--w-brand); color: var(--w-on-brand); }
+
+    .w-tray { display: flex; gap: 10px; padding: 12px 0 4px; }
+    .w-tray-item { position: relative; flex: 0 0 auto; width: 48px; height: 48px; }
+    .w-tray-thumb { width: 100%; height: 100%; padding: 6px; border-radius: 12px; border: 1px solid var(--w-line); }
+    .w-tray-x {
+      position: absolute;
+      top: -4px;
+      right: -4px;
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      border: 1px solid var(--w-line-strong);
+      background: var(--w-surface);
+      color: var(--w-ink);
+      display: grid;
+      place-items: center;
+      padding: 0;
+      cursor: pointer;
+    }
+
+    /* 口令登录页 */
+    .w-login-wrap {
+      min-height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 20px 40px;
+    }
+    .w-login-box { width: 100%; max-width: 330px; }
+    .w-login-head { text-align: center; margin-bottom: 24px; }
+    .w-login-card {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 20px;
+      border-radius: 24px;
+      background: var(--w-surface);
+      border: 1px solid var(--w-line);
+      box-shadow: var(--w-shadow-sm);
+    }
+    .w-pass-field {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 6px 4px 16px;
+      border: 1px solid var(--w-line-strong);
+      border-radius: 999px;
+      background: var(--w-bg);
+    }
+    .w-pass-field:focus-within { border-color: var(--w-brand); background: var(--w-surface); }
+    .w-pass-input {
+      flex: 1;
+      min-width: 0;
+      height: 40px;
+      border: 0;
+      background: transparent;
+      color: var(--w-ink);
+      font-size: 15px;
+      outline: none;
+    }
+    .w-reveal {
+      height: 32px;
+      padding: 0 11px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--w-canvas);
+      color: var(--w-ink-2);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .w-error { color: var(--w-accent); font-size: 13px; padding: 0 4px; }
+    .w-footnote { text-align: center; margin-top: 14px; font-size: 12px; color: var(--w-ink-3); }
+
+    /* Bottom TabBar & Fixed Floating Dock */
+    .tabbar {
+      flex: 0 0 auto;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      height: 56px;
+      padding: 0 16px;
+      background: rgba(250, 249, 246, 0.94);
+      border-top: 1px solid rgba(24, 24, 27, 0.07);
+      backdrop-filter: blur(16px);
+    }
+    .tabbar.hidden { display: none; }
+    .tabbar button {
+      border: 0;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--w-ink-3);
+      cursor: pointer;
+    }
+    .tabbar button.on { color: var(--w-ink); }
+
+    .phone-dock {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: 14px;
+      z-index: 20;
+      pointer-events: none;
+    }
+    .phone-dock.hidden { display: none; }
+    .dock-pill {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 6px 6px 16px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid var(--w-line-strong);
+      backdrop-filter: blur(18px);
+      box-shadow: var(--w-shadow-float);
+    }
+
+    /* Overlay Bottom Sheet & Confirm Dialog */
+    .phone-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 30;
+      pointer-events: none;
+    }
+    .phone-overlay.active { pointer-events: auto; }
+    .sheet-mask {
+      position: absolute;
+      inset: 0;
+      background: rgba(24, 24, 27, 0.38);
+      display: flex;
+      align-items: flex-end;
+    }
+    .dialog-mask {
+      position: absolute;
+      inset: 0;
+      background: rgba(24, 24, 27, 0.44);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .sheet-panel {
+      width: 100%;
+      max-height: 82%;
+      display: flex;
+      flex-direction: column;
+      border-radius: 24px 24px 0 0;
+      background: var(--w-surface);
+      padding: 10px 20px 22px;
+      box-shadow: var(--w-shadow-float);
+    }
+    .dialog-panel {
+      width: 100%;
+      max-width: 320px;
+      border-radius: 22px;
+      background: var(--w-surface);
+      padding: 20px;
+      box-shadow: var(--w-shadow-float);
+    }
+    .grabber {
+      width: 36px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(24, 24, 27, 0.14);
+      margin: 0 auto 12px;
+    }
+
+    .toast {
+      position: absolute;
+      left: 50%;
+      bottom: 88px;
+      transform: translateX(-50%);
+      z-index: 40;
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: rgba(24, 24, 27, 0.88);
+      color: #FAF9F6;
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.18s ease;
+    }
+    .toast.show { opacity: 1; }
+
+    /* Right Side Notes */
+    .side-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+    .info-panel {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 20px;
+      padding: 20px;
+    }
+    .info-panel h2, .info-panel h3 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
+    .note-tag {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--page-bg);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .note-list {
+      margin: 10px 0 0;
+      padding-left: 18px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.65;
+    }
+    .note-list li + li { margin-top: 6px; }
+    .quick-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .pool-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pool-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--page-bg);
+      border: 1px solid var(--card-border);
+      font-size: 12px;
+    }
+    .rules-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 560px) { .rules-grid { grid-template-columns: 1fr; } }
+    .rule-box {
+      padding: 12px;
+      border-radius: 14px;
+      background: var(--page-bg);
+      border: 1px solid var(--card-border);
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+    .rule-box strong { display: block; color: var(--text); margin-bottom: 3px; }
   </style>
 </head>
 <body>
-  <main class="page">
-    <header>
-      <h1>Wearly 界面原型</h1>
-      <p class="intro">这组历史原型截图展示 Wearly 暖调服装目录的主要界面和交互状态。截图使用 390 px 手机视口，点击图片可查看原图。</p>
+  <div class="container">
+    <header class="topbar">
+      <div>
+        <div class="eyebrow">Wearly · Interactive Prototype v0.2.1</div>
+        <h1 class="page-title">Wearly 交互式界面原型</h1>
+        <p class="page-sub">零外部依赖、纯离线运行。覆盖口令登录、衣橱与搭配浏览、共享标签筛选/管理以及全流程打标，全部 7 个页面共享实时数据状态。</p>
+      </div>
+      <div class="top-actions">
+        <button id="btn-cold-start" type="button" class="tool-btn">模拟空标签库冷启动</button>
+        <button id="btn-reset" type="button" class="tool-btn muted">重置示例数据</button>
+      </div>
     </header>
-    <nav aria-label="原型页面">
-      <a href="#browse">搭配与衣橱</a>
-      <a href="#compose">新建与编辑</a>
-      <a href="#items">录入与单品</a>
-      <a href="#dialogs">菜单与确认</a>
-      <a href="#empty">空状态</a>
-      <a href="#layouts">拼图构图</a>
-    </nav>
 
-    <section id="browse" aria-labelledby="browse-title">
-      <h2 id="browse-title">搭配与衣橱</h2>
-      <p class="description">搭配卡片直接进入编辑。衣橱使用双列大图，品类栏可横向滑动。</p>
-      <div class="screens">
-        <figure>
-          <a href="prototype-screens/outfits.webp"><img src="prototype-screens/outfits.webp" width="780" height="1688" alt="搭配首页，双列平铺卡片和新建搭配按钮"></a>
-          <figcaption><strong>搭配首页</strong><span>进入已有搭配或新建一套。</span></figcaption>
-        </figure>
-        <figure>
-          <a href="prototype-screens/wardrobe.webp"><img src="prototype-screens/wardrobe.webp" width="780" height="1688" alt="衣橱首页，双列实物图、分类和录入入口"></a>
-          <figcaption><strong>衣橱首页</strong><span>按品类筛选，点照片进入单品。</span></figcaption>
-        </figure>
-      </div>
-    </section>
+    <nav id="screen-nav" class="screen-nav" aria-label="原型页面切换"></nav>
 
-    <section id="compose" aria-labelledby="compose-title">
-      <h2 id="compose-title">新建与编辑搭配</h2>
-      <p class="description">两页共用上方平铺预览、横滑选衣和底部保存栏。保存后回到列表，新建卡片放在第一张。</p>
-      <div class="screens">
-        <figure>
-          <a href="prototype-screens/create.webp"><img src="prototype-screens/create.webp" loading="lazy" width="780" height="1688" alt="新建搭配，上方四件衣物平铺，下方选衣和保存"></a>
-          <figcaption><strong>新建搭配</strong><span>每次选衣即时更新大图。</span></figcaption>
-        </figure>
-        <figure>
-          <a href="prototype-screens/edit.webp"><img src="prototype-screens/edit.webp" loading="lazy" width="780" height="1688" alt="编辑搭配，原单品已勾选，右上角有操作入口"></a>
-          <figcaption><strong>编辑搭配</strong><span>从搭配卡片进入，自动回填原单品。</span></figcaption>
-        </figure>
-      </div>
-    </section>
+    <main class="layout">
+      <div class="phone-stage">
+        <div class="phone-bezel">
+          <div id="phone-shell" class="wearly-phone">
+            <div class="status-bar">
+              <span>9:41</span>
+              <div class="dynamic-island"></div>
+              <div class="status-icons">
+                <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor"><rect x="0" y="6" width="2.5" height="5" rx="0.8"/><rect x="4" y="4" width="2.5" height="7" rx="0.8"/><rect x="8" y="2" width="2.5" height="9" rx="0.8"/><rect x="12" y="0" width="2.5" height="11" rx="0.8"/></svg>
+                <svg width="20" height="11" viewBox="0 0 20 11" fill="none"><rect x="0.7" y="1" width="16" height="9" rx="2.5" stroke="currentColor" stroke-width="1.2"/><rect x="2.5" y="2.8" width="11.5" height="5.4" rx="1" fill="currentColor"/><rect x="17.8" y="3.7" width="1.6" height="3.6" rx="0.8" fill="currentColor"/></svg>
+              </div>
+            </div>
 
-    <section id="items" aria-labelledby="items-title">
-      <h2 id="items-title">录入与单品</h2>
-      <p class="description">拍照或选图后选择品类。原照片可以完整查看，也可以换图或修改品类。</p>
-      <div class="screens">
-        <figure>
-          <a href="prototype-screens/capture.webp"><img src="prototype-screens/capture.webp" loading="lazy" width="780" height="1688" alt="录入单品，照片、两列品类和两个保存去向"></a>
-          <figcaption><strong>录入单品</strong><span>可连续录入，也可保存后回衣橱。</span></figcaption>
-        </figure>
-        <figure>
-          <a href="prototype-screens/item.webp"><img src="prototype-screens/item.webp" loading="lazy" width="780" height="1688" alt="单品详情，大图、品类、搭配引用数与换照片按钮"></a>
-          <figcaption><strong>单品详情</strong></figcaption>
-        </figure>
-        <figure>
-          <a href="prototype-screens/category.webp"><img src="prototype-screens/category.webp" loading="lazy" width="780" height="1688" alt="从底部展开的品类面板，当前品类以橄榄色标记"></a>
-          <figcaption><strong>修改品类</strong></figcaption>
-        </figure>
+            <div id="phone-viewport" class="viewport"></div>
+            <div id="phone-tabbar" class="tabbar hidden"></div>
+            <div id="phone-dock" class="phone-dock hidden"></div>
+            <div id="phone-overlay" class="phone-overlay"></div>
+            <div id="phone-toast" class="toast"></div>
+          </div>
+        </div>
       </div>
-    </section>
 
-    <section id="dialogs" aria-labelledby="dialogs-title">
-      <h2 id="dialogs-title">菜单与确认</h2>
-      <p class="description">操作菜单从底部展开，删除和移出用居中确认框说明后果。</p>
-      <div class="screens">
-        <figure>
-          <a href="prototype-screens/outfit-menu.webp"><img src="prototype-screens/outfit-menu.webp" loading="lazy" width="780" height="1688" alt="搭配操作底部面板，包含收藏与删除"></a>
-          <figcaption><strong>搭配操作</strong></figcaption>
-        </figure>
-        <figure>
-          <a href="prototype-screens/delete.webp"><img src="prototype-screens/delete.webp" loading="lazy" width="780" height="1688" alt="删除搭配居中确认框，说明衣服仍留在衣橱"></a>
-          <figcaption><strong>删除搭配</strong></figcaption>
-        </figure>
-        <figure>
-          <a href="prototype-screens/archive.webp"><img src="prototype-screens/archive.webp" loading="lazy" width="780" height="1688" alt="移出衣橱居中确认框，说明原搭配中的衣物仍可显示"></a>
-          <figcaption><strong>移出衣橱</strong></figcaption>
-        </figure>
-      </div>
-    </section>
+      <aside class="side-col">
+        <section class="info-panel">
+          <div class="w-between" style="margin-bottom:8px;">
+            <span style="font-size:12px;color:var(--subtle);">当前页面说明</span>
+            <span id="note-badge" class="note-tag"></span>
+          </div>
+          <h2 id="note-title"></h2>
+          <ul id="note-points" class="note-list"></ul>
+          <div id="note-actions" class="quick-row"></div>
+        </section>
 
-    <section id="empty" aria-labelledby="empty-title">
-      <h2 id="empty-title">空状态</h2>
-      <p class="description">衣橱和搭配都为空时先进入衣橱。有衣服但未保存搭配时，搭配页提供「配一套」入口。</p>
-      <div class="screens">
-        <figure>
-          <a href="prototype-screens/wardrobe-empty.webp"><img src="prototype-screens/wardrobe-empty.webp" loading="lazy" width="780" height="1688" alt="空衣橱，提供拍第一件衣服的入口"></a>
-          <figcaption><strong>空衣橱</strong></figcaption>
-        </figure>
-        <figure>
-          <a href="prototype-screens/outfits-empty.webp"><img src="prototype-screens/outfits-empty.webp" loading="lazy" width="780" height="1688" alt="衣橱已有衣服，搭配页提供配一套的入口"></a>
-          <figcaption><strong>有衣服，暂无搭配</strong></figcaption>
-        </figure>
-      </div>
-    </section>
+        <section class="info-panel">
+          <div class="w-between" style="margin-bottom:10px;">
+            <h3 style="margin:0;">实时共享标签库（按频次排序）</h3>
+            <span id="pool-count" style="font-size:12px;color:var(--subtle);font-variant-numeric:tabular-nums;"></span>
+          </div>
+          <div id="pool-list" class="pool-chips"></div>
+        </section>
 
-    <section id="layouts" aria-labelledby="layouts-title">
-      <h2 id="layouts-title">拼图构图</h2>
-      <p class="description">下装或连衣裙用右侧长区，上衣与外套放左上，鞋包与配饰放左下。空区释放给现有单品。</p>
-      <div class="screens">
-        <figure>
-          <a href="prototype-screens/puzzle.webp"><img src="prototype-screens/puzzle.webp" loading="lazy" width="780" height="1688" alt="拼图预览，展示少件、标准、叠穿、连衣裙、单件和多配饰情况"></a>
-          <figcaption><strong>拼图预览</strong></figcaption>
-        </figure>
-      </div>
-    </section>
-  </main>
+        <section class="info-panel">
+          <h3>视觉与交互约定</h3>
+          <div class="rules-grid">
+            <div class="rule-box"><strong>浅石膏柔光画布</strong>衣物永远浮于 <code>#F1EFEA</code> 画布，页面背景通透暖白 <code>#FAF9F6</code>。</div>
+            <div class="rule-box"><strong>克制单色界面</strong>主控件与选中态曜石黑 <code>#18181B</code>，赤陶红仅限收藏心形与警示。</div>
+            <div class="rule-box"><strong>留白画册卡片</strong>搭配卡片左下角留白、衣橱卡片不堆叠标签，聚焦衣物本身。</div>
+            <div class="rule-box"><strong>口令长期保活</strong>单输入框口令页（示例口令 <code>2026</code>），配合 180 天滑动续期 Cookie。</div>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    const GARMENT_SVGS = {
+      t1: `<svg viewBox="0 0 120 120" class="w-garment-shadow" fill="none"><path d="M36 22L20 35L28 50L38 44V98H82V44L92 50L100 35L84 22L72 18C69 25 51 25 48 18L36 22Z" fill="#F8F7F4" stroke="#DCD8CE" stroke-width="1.6" stroke-linejoin="round"/><path d="M47 19C51 27 69 27 73 19" stroke="#CFCAC0" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+      t2: `<svg viewBox="0 0 120 120" class="w-garment-shadow" fill="none"><path d="M37 22L18 48L29 55L40 43V97H80V43L91 55L102 48L83 22L70 17C67 24 53 24 50 17L37 22Z" fill="#E6DEC8" stroke="#CFC4AA" stroke-width="1.6" stroke-linejoin="round"/><path d="M48 18C52 27 68 27 72 18" stroke="#C5B99E" stroke-width="1.8"/></svg>`,
+      t3: `<svg viewBox="0 0 120 120" class="w-garment-shadow" fill="none"><path d="M38 22L16 58L27 64L40 44V96H80V44L93 64L104 58L82 22L69 17C66 23 54 23 51 17L38 22Z" fill="#3B4252" stroke="#2B303C" stroke-width="1.6" stroke-linejoin="round"/><path d="M60 22V96" stroke="#2A2F3A" stroke-width="1.2"/><circle cx="60" cy="38" r="1.7" fill="#D8D4CC"/><circle cx="60" cy="56" r="1.7" fill="#D8D4CC"/></svg>`,
+      o1: `<svg viewBox="0 0 120 120" class="w-garment-shadow" fill="none"><path d="M36 18L15 58L26 64L38 42L34 104H86L82 42L94 64L105 58L84 18L69 14L60 32L51 14L36 18Z" fill="#C4A681" stroke="#A68761" stroke-width="1.6" stroke-linejoin="round"/><path d="M51 14L44 38L60 32L76 38L69 14" fill="#B6966F" stroke="#9B7D58" stroke-width="1.2"/><rect x="37" y="56" width="46" height="5" rx="2" fill="#A68761"/></svg>`,
+      o2: `<svg viewBox="0 0 120 120" class="w-garment-shadow" fill="none"><path d="M36 20L17 56L28 62L39 42L37 94H83L81 42L92 62L103 56L84 20L70 16L60 38L50 16L36 20Z" fill="#2A2A2E" stroke="#18181B" stroke-width="1.6" stroke-linejoin="round"/><path d="M50 16L44 40L60 38L76 40L70 16" fill="#37373D"/></svg>`,
+      b1: `<svg viewBox="0 0 120 120" class="w-garment-shadow" fill="none"><path d="M37 16H83L89 104H66L60 46L54 104H31L37 16Z" fill="#3E3E42" stroke="#27272A" stroke-width="1.6" stroke-linejoin="round"/><line x1="37" y1="24" x2="83" y2="24" stroke="#52525B" stroke-width="1.3"/></svg>`,
+      b2: `<svg viewBox="0 0 120 120" class="w-garment-shadow" fill="none"><path d="M38 16H82L85 104H65L60 44L55 104H35L38 16Z" fill="#5A728E" stroke="#455B74" stroke-width="1.6" stroke-linejoin="round"/><line x1="38" y1="24" x2="82" y2="24" stroke="#7A92AD" stroke-width="1.3"/></svg>`,
+      b3: `<svg viewBox="0 0 120 120" class="w-garment-shadow" fill="none"><path d="M41 20H79L92 98C72 104 48 104 28 98L41 20Z" fill="#DFD6C5" stroke="#C5B9A3" stroke-width="1.6" stroke-linejoin="round"/><line x1="41" y1="27" x2="79" y2="27" stroke="#C5B9A3" stroke-width="1.5"/></svg>`,
+      d1: `<svg viewBox="0 0 120 120" class="w-garment-shadow" fill="none"><path d="M46 16H52L54 32C58 34 62 34 66 32L68 16H74L78 46L93 102C72 108 48 108 27 102L42 46L46 16Z" fill="#ECE6DA" stroke="#D1C8B6" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
+      s1: `<svg viewBox="0 0 120 120" class="w-garment-shadow" fill="none"><path d="M24 72C24 62 34 52 42 46L50 56C59 62 72 64 88 66C97 67 102 72 102 78V84H22V76C22 74 23 73 24 72Z" fill="#3B2B23" stroke="#241914" stroke-width="1.6" stroke-linejoin="round"/><rect x="22" y="83" width="80" height="5" rx="2" fill="#1F1612"/></svg>`,
+      s2: `<svg viewBox="0 0 120 120" class="w-garment-shadow" fill="none"><path d="M22 72L36 48L48 56C58 63 72 64 90 67C98 68 102 73 102 79V84H20V77C20 75 21 73 22 72Z" fill="#F5F4F0" stroke="#D3CFC6" stroke-width="1.6" stroke-linejoin="round"/><rect x="20" y="82" width="82" height="6" rx="2.5" fill="#E6E2D8" stroke="#D3CFC6" stroke-width="1"/></svg>`,
+      g1: `<svg viewBox="0 0 120 120" class="w-garment-shadow" fill="none"><path d="M44 42V32C44 23 51 17 60 17C69 17 76 23 76 32V42" stroke="#6E4B32" stroke-width="3.6" stroke-linecap="round"/><path d="M28 42H92L88 98C87.5 102 84 104 80 104H40C36 104 32.5 102 32 98L28 42Z" fill="#8B5E3C" stroke="#6B462B" stroke-width="1.6" stroke-linejoin="round"/><rect x="53" y="54" width="14" height="8" rx="2" fill="#D5B982"/></svg>`,
+      a1: `<svg viewBox="0 0 120 120" class="w-garment-shadow" fill="none"><path d="M36 28C48 22 72 22 84 28C92 36 90 52 78 58L88 94L70 98L60 66L50 98L32 94L42 58C30 52 28 36 36 28Z" fill="#9E8264" stroke="#7E6449" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
+    };
+
+    const CATEGORIES = [
+      { key: 'top', label: '上衣' },
+      { key: 'bottom', label: '下装' },
+      { key: 'dress', label: '连衣裙' },
+      { key: 'outer', label: '外套' },
+      { key: 'shoes', label: '鞋' },
+      { key: 'bag', label: '包' },
+      { key: 'accessory', label: '配饰' },
+    ];
+    const CAT_MAP = Object.fromEntries(CATEGORIES.map((c) => [c.key, c.label]));
+    const STARTER_SUGGESTIONS = ['通勤', '休闲', '春夏', '秋冬'];
+
+    const ICONS = {
+      tag: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8.5V3.5a1 1 0 0 1 1-1h5l5 5a1.4 1.4 0 0 1 0 2l-4 4a1.4 1.4 0 0 1-2 0l-5-5Z"/><circle cx="5.75" cy="5.75" r="1" fill="currentColor" stroke="none"/></svg>`,
+      plus: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>`,
+      back: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8L10 12.5"/></svg>`,
+      close: `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>`,
+      heartOn: `<svg width="15" height="15" viewBox="0 0 24 24" fill="#C84B31"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>`,
+      heartOff: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#636260" stroke-width="1.8"><path d="M12 20.5l-1.35-1.23C5.6 14.72 2.5 11.9 2.5 8.5 2.5 5.7 4.7 3.5 7.5 3.5c1.6 0 3.1.75 4.1 1.94L12 5.9l.4-.46C13.4 4.25 14.9 3.5 16.5 3.5c2.8 0 5 2.2 5 5 0 3.4-3.1 6.22-8.15 10.77L12 20.5z"/></svg>`,
+      shuffle: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h2.5c1.5 0 2.5 1 3.5 3s2 3 3.5 3H14"/><path d="M12 9l2 2-2 2"/><path d="M2 11h2.5c1.5 0 2.5-1 3.5-3s2-3 3.5-3H14"/><path d="M12 3l2 2-2 2"/></svg>`,
+      grid3: `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="1.5" y="1.5" width="3.4" height="3.4" rx="0.8"/><rect x="6.3" y="1.5" width="3.4" height="3.4" rx="0.8"/><rect x="11.1" y="1.5" width="3.4" height="3.4" rx="0.8"/><rect x="1.5" y="6.3" width="3.4" height="3.4" rx="0.8"/><rect x="6.3" y="6.3" width="3.4" height="3.4" rx="0.8"/><rect x="11.1" y="6.3" width="3.4" height="3.4" rx="0.8"/><rect x="1.5" y="11.1" width="3.4" height="3.4" rx="0.8"/><rect x="6.3" y="11.1" width="3.4" height="3.4" rx="0.8"/><rect x="11.1" y="11.1" width="3.4" height="3.4" rx="0.8"/></svg>`,
+      grid2: `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="1.5" y="1.5" width="5.8" height="5.8" rx="1.2"/><rect x="8.7" y="1.5" width="5.8" height="5.8" rx="1.2"/><rect x="1.5" y="8.7" width="5.8" height="5.8" rx="1.2"/><rect x="8.7" y="8.7" width="5.8" height="5.8" rx="1.2"/></svg>`,
+      sparkles: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.5l1.4 4.1L13.5 7l-4.1 1.4L8 12.5l-1.4-4.1L2.5 7l4.1-1.4L8 1.5z"/></svg>`,
+      camera: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 5.2A1.2 1.2 0 013.2 4h1.6l1-1.5h4.4l1 1.5h1.6A1.2 1.2 0 0114 5.2v6.6a1.2 1.2 0 01-1.2 1.2H3.2A1.2 1.2 0 012 11.8V5.2z"/><circle cx="8" cy="8.4" r="2.2"/></svg>`,
+      check: `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="#FAF9F6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg>`,
+      edit: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.3 2.7l2 2L5.5 12.5H3.5v-2l7.8-7.8z"/></svg>`,
+      trash: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.2a1 1 0 001 .8h3.8a1 1 0 001-.8l.6-8.2"/></svg>`,
+      tabOutfits: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7.5" height="9" rx="2"/><rect x="3.5" y="14.5" width="7.5" height="6" rx="2"/><rect x="13" y="3.5" width="7.5" height="17" rx="2"/></svg>`,
+      tabWardrobe: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6a2 2 0 10-2-2c0 1.2 2 1.8 2 3.5V9"/><path d="M12 9L4 15.2A1.2 1.2 0 004.7 17.5h14.6a1.2 1.2 0 00.7-2.3L12 9z"/></svg>`,
+    };
+
+    function createInitialState(emptyTags = false) {
+      const tags = emptyTags ? [] : [
+        { id: 'tag-commute', name: '通勤', createdAt: 1001 },
+        { id: 'tag-fw', name: '秋冬', createdAt: 1002 },
+        { id: 'tag-casual', name: '休闲', createdAt: 1003 },
+        { id: 'tag-ss', name: '春夏', createdAt: 1004 },
+        { id: 'tag-minimal', name: '极简', createdAt: 1005 },
+      ];
+      const items = [
+        { id: 'o1', category: 'outer', tagIds: emptyTags ? [] : ['tag-commute', 'tag-fw'] },
+        { id: 'o2', category: 'outer', tagIds: emptyTags ? [] : ['tag-commute', 'tag-fw', 'tag-minimal'] },
+        { id: 't1', category: 'top', tagIds: emptyTags ? [] : ['tag-casual', 'tag-ss', 'tag-minimal'] },
+        { id: 't2', category: 'top', tagIds: emptyTags ? [] : ['tag-commute', 'tag-fw'] },
+        { id: 't3', category: 'top', tagIds: emptyTags ? [] : ['tag-commute', 'tag-ss'] },
+        { id: 'b1', category: 'bottom', tagIds: emptyTags ? [] : ['tag-commute', 'tag-fw', 'tag-minimal'] },
+        { id: 'b2', category: 'bottom', tagIds: emptyTags ? [] : ['tag-casual', 'tag-ss'] },
+        { id: 'b3', category: 'bottom', tagIds: emptyTags ? [] : ['tag-commute', 'tag-ss'] },
+        { id: 'd1', category: 'dress', tagIds: emptyTags ? [] : ['tag-casual', 'tag-ss', 'tag-minimal'] },
+        { id: 's1', category: 'shoes', tagIds: emptyTags ? [] : ['tag-commute', 'tag-fw'] },
+        { id: 's2', category: 'shoes', tagIds: emptyTags ? [] : ['tag-casual', 'tag-ss'] },
+        { id: 'g1', category: 'bag', tagIds: emptyTags ? [] : ['tag-commute', 'tag-minimal'] },
+        { id: 'a1', category: 'accessory', tagIds: emptyTags ? [] : ['tag-fw'] },
+      ];
+      const outfits = [
+        { id: 'f1', itemIds: ['o1', 't2', 'b1', 's1', 'g1'], favorite: true, tagIds: emptyTags ? [] : ['tag-commute', 'tag-fw'] },
+        { id: 'f2', itemIds: ['o2', 't3', 'b1', 's1', 'g1'], favorite: false, tagIds: emptyTags ? [] : ['tag-commute', 'tag-minimal'] },
+        { id: 'f3', itemIds: ['t1', 'b2', 's2', 'g1'], favorite: true, tagIds: emptyTags ? [] : ['tag-casual', 'tag-ss'] },
+        { id: 'f4', itemIds: ['d1', 's2', 'g1'], favorite: false, tagIds: emptyTags ? [] : ['tag-casual', 'tag-ss', 'tag-minimal'] },
+        { id: 'f5', itemIds: ['o1', 't2', 'b3', 's1', 'a1'], favorite: true, tagIds: emptyTags ? [] : ['tag-fw'] },
+      ];
+      return {
+        screen: 'outfits',
+        emptyDemo: emptyTags,
+        tags,
+        items,
+        outfits,
+        loginPasscode: '',
+        loginRevealed: false,
+        loginAttemptsLeft: 5,
+        loginError: '',
+        wardrobeCat: 'all',
+        wardrobeTagIds: [],
+        wardrobeCols: 3,
+        outfitsTab: 'all',
+        outfitsTagIds: [],
+        activeItemId: 'o1',
+        activeOutfitId: 'f1',
+        captureCat: 'top',
+        captureTagIds: emptyTags ? [] : ['tag-commute'],
+        captureInput: '',
+        createItemIds: ['o1', 't2', 'b1'],
+        createTagIds: emptyTags ? [] : ['tag-commute'],
+        createPickerCat: 'all',
+        createPickerTagIds: [],
+        overlay: null,
+      };
+    }
+
+    let state = createInitialState(false);
+    let toastTimer = null;
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    function normalizeTagName(raw) { return raw.trim().replace(/\s+/g, ' '); }
+    function tagKey(raw) { return normalizeTagName(raw).toLowerCase(); }
+    function getTagById(id) { return state.tags.find((t) => t.id === id); }
+    function getTagUsage(tagId) {
+      const itemCount = state.items.filter((i) => i.tagIds.includes(tagId)).length;
+      const outfitCount = state.outfits.filter((o) => o.tagIds.includes(tagId)).length;
+      return { itemCount, outfitCount, total: itemCount + outfitCount };
+    }
+    function getSortedTags() {
+      return [...state.tags].sort((a, b) => {
+        const diff = getTagUsage(b.id).total - getTagUsage(a.id).total;
+        return diff !== 0 ? diff : a.createdAt - b.createdAt;
+      });
+    }
+    function matchesAllTags(entityTagIds, selectedTagIds) {
+      return selectedTagIds.every((id) => entityTagIds.includes(id));
+    }
+    function getRecommendedOutfitTags() {
+      const selectedItems = state.createItemIds.map((id) => state.items.find((i) => i.id === id)).filter(Boolean);
+      const freq = new Map();
+      selectedItems.forEach((it) => it.tagIds.forEach((tid) => freq.set(tid, (freq.get(tid) || 0) + 1)));
+      return [...freq.entries()].sort((a, b) => b[1] - a[1]).map(([tid]) => getTagById(tid)).filter(Boolean);
+    }
+    function createTagIfNew(rawName) {
+      const cleaned = normalizeTagName(rawName);
+      if (!cleaned) return { error: '请输入标签名称' };
+      if ([...cleaned].length > 20) return { error: '标签最多 20 个字' };
+      const existing = state.tags.find((t) => tagKey(t.name) === tagKey(cleaned));
+      if (existing) return { tag: existing, existed: true };
+      const created = { id: 'tag-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5), name: cleaned, createdAt: Date.now() };
+      state.tags.push(created);
+      return { tag: created, existed: false };
+    }
+    function renameTag(tagId, rawName) {
+      const cleaned = normalizeTagName(rawName);
+      if (!cleaned) return '标签名称不能为空';
+      if ([...cleaned].length > 20) return '标签最多 20 个字';
+      if (state.tags.some((t) => t.id !== tagId && tagKey(t.name) === tagKey(cleaned))) return '已有同名标签';
+      const target = getTagById(tagId);
+      if (target) target.name = cleaned;
+      return null;
+    }
+    function deleteTag(tagId) {
+      state.tags = state.tags.filter((t) => t.id !== tagId);
+      state.items.forEach((i) => { i.tagIds = i.tagIds.filter((id) => id !== tagId); });
+      state.outfits.forEach((o) => { o.tagIds = o.tagIds.filter((id) => id !== tagId); });
+      state.wardrobeTagIds = state.wardrobeTagIds.filter((id) => id !== tagId);
+      state.outfitsTagIds = state.outfitsTagIds.filter((id) => id !== tagId);
+      state.captureTagIds = state.captureTagIds.filter((id) => id !== tagId);
+      state.createTagIds = state.createTagIds.filter((id) => id !== tagId);
+      state.createPickerTagIds = state.createPickerTagIds.filter((id) => id !== tagId);
+    }
+    function showToast(msg) {
+      const el = document.getElementById('phone-toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+    }
+
+    function renderPuzzle(items) {
+      const topLeft = items.filter((i) => i.category === 'outer' || i.category === 'top');
+      const bottomLeft = items.filter((i) => ['shoes', 'bag', 'accessory'].includes(i.category));
+      const right = items.filter((i) => i.category === 'bottom' || i.category === 'dress');
+      const hasLeft = topLeft.length > 0 || bottomLeft.length > 0;
+      const hasRight = right.length > 0;
+      const group = (list) => `<div class="pz-group">${list.map((it) => `<div class="pz-item">${GARMENT_SVGS[it.id] || ''}</div>`).join('')}</div>`;
+      if (hasLeft && hasRight) {
+        return `<div class="pz-split"><div class="pz-col">${topLeft.length ? `<div class="pz-upper">${group(topLeft)}</div>` : ''}${bottomLeft.length ? `<div class="pz-lower">${group(bottomLeft)}</div>` : ''}</div><div class="pz-full">${group(right)}</div></div>`;
+      }
+      if (hasLeft) {
+        return `<div class="pz-col pz-full">${topLeft.length ? `<div class="pz-upper">${group(topLeft)}</div>` : ''}${bottomLeft.length ? `<div class="pz-lower">${group(bottomLeft)}</div>` : ''}</div>`;
+      }
+      return `<div class="pz-full">${group(right)}</div>`;
+    }
+
+    function renderTagTrigger(count, scope, compact = false) {
+      return `<button type="button" data-action="open-filter" data-scope="${scope}" class="w-tag-trigger ${compact ? 'compact' : ''} ${count > 0 ? 'on' : ''}">${ICONS.tag}<span>标签</span>${count > 0 ? `<span class="w-badge">${count}</span>` : ''}</button>`;
+    }
+
+    function renderActiveStrip(tagIds, scope) {
+      if (!tagIds.length) return '';
+      return `<div class="w-active-strip w-scroll">${tagIds.map((id) => {
+        const t = getTagById(id);
+        return t ? `<button type="button" data-action="remove-filter-tag" data-scope="${scope}" data-id="${t.id}" class="w-active-chip"><span>${escapeHtml(t.name)}</span>${ICONS.close}</button>` : '';
+      }).join('')}<button type="button" data-action="clear-filter-tags" data-scope="${scope}" class="w-clear-chip">清除</button></div>`;
+    }
+
+    function renderLoginScreen() {
+      return `
+        <div class="w-login-wrap">
+          <div class="w-login-box">
+            <header class="w-login-head">
+              <div class="w-wordmark" style="font-size:14px;margin-bottom:8px;">Wearly</div>
+              <h1 class="w-heading">欢迎回来</h1>
+              <div style="margin-top:8px;color:var(--w-ink-2);font-size:14px;">输入共享口令进入衣橱</div>
+            </header>
+            <form data-action="submit-login" class="w-login-card">
+              <div class="w-pass-field">
+                <input type="${state.loginRevealed ? 'text' : 'password'}" data-input="login-passcode" value="${escapeHtml(state.loginPasscode)}" placeholder="输入口令（示例：2026）" class="w-pass-input" />
+                <button type="button" data-action="toggle-reveal" class="w-reveal">${state.loginRevealed ? '隐藏' : '显示'}</button>
+              </div>
+              ${state.loginError ? `<div class="w-error">${escapeHtml(state.loginError)}</div>` : ''}
+              <button type="submit" class="w-btn-primary lg" ${!state.loginPasscode.trim() || state.loginAttemptsLeft <= 0 ? 'disabled' : ''}>${state.loginAttemptsLeft <= 0 ? '请稍候重试' : '进入衣橱'}</button>
+            </form>
+            <div class="w-footnote">登录成功后，当前设备将长期保持登录状态。</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderOutfitsScreen() {
+      const favCount = state.outfits.filter((o) => o.favorite).length;
+      const visible = state.outfits.filter((o) => (state.outfitsTab === 'all' || o.favorite) && matchesAllTags(o.tagIds, state.outfitsTagIds));
+      return `
+        <div class="w-screen">
+          <header class="w-header">
+            <div><div class="w-wordmark">Wearly</div><h1 class="w-heading">搭配</h1></div>
+            <button type="button" data-action="goto" data-screen="create" class="w-btn-primary">${ICONS.plus}<span>新建搭配</span></button>
+          </header>
+          <div class="w-sticky">
+            <div class="w-between">
+              <div class="w-segments">
+                <button type="button" data-action="set-outfits-tab" data-tab="all" class="w-seg ${state.outfitsTab === 'all' ? 'on' : ''}">全部 <span class="w-tab-count">${state.outfits.length}</span></button>
+                <button type="button" data-action="set-outfits-tab" data-tab="favorites" class="w-seg ${state.outfitsTab === 'favorites' ? 'on' : ''}">收藏 <span class="w-tab-count">${favCount}</span></button>
+              </div>
+              <div class="w-row">
+                ${renderTagTrigger(state.outfitsTagIds.length, 'outfits')}
+                <button type="button" data-action="shuffle-outfits" class="w-shuffle" aria-label="换一批">${ICONS.shuffle}</button>
+              </div>
+            </div>
+          </div>
+          ${renderActiveStrip(state.outfitsTagIds, 'outfits')}
+          ${visible.length === 0 ? `<div style="margin-top:28px;padding:36px 20px;border:1px dashed var(--w-line-strong);border-radius:18px;text-align:center;color:var(--w-ink-2);">当前筛选下还没有搭配。<br/><button type="button" data-action="clear-filter-tags" data-scope="outfits" class="tool-btn" style="margin-top:12px;">查看全部搭配</button></div>` : `
+            <div class="w-grid-2" style="padding-top:6px;">
+              ${visible.map((o) => {
+                const oItems = o.itemIds.map((id) => state.items.find((i) => i.id === id)).filter(Boolean);
+                return `
+                  <div class="w-outfit-wrap">
+                    <button type="button" data-action="open-outfit" data-id="${o.id}" class="w-outfit-card w-garment-surface">${renderPuzzle(oItems)}</button>
+                    <button type="button" data-action="toggle-fav" data-id="${o.id}" class="w-fav-btn" aria-label="收藏">${o.favorite ? ICONS.heartOn : ICONS.heartOff}</button>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function renderWardrobeScreen() {
+      const counts = { all: state.items.length };
+      CATEGORIES.forEach((c) => { counts[c.key] = 0; });
+      state.items.forEach((i) => { counts[i.category] += 1; });
+      const visible = state.items.filter((i) => (state.wardrobeCat === 'all' || i.category === state.wardrobeCat) && matchesAllTags(i.tagIds, state.wardrobeTagIds));
+      const label = state.wardrobeCat === 'all' ? '全部单品' : CAT_MAP[state.wardrobeCat];
+      return `
+        <div class="w-screen">
+          <header class="w-header">
+            <div><div class="w-wordmark">Wearly</div><h1 class="w-heading">衣橱</h1></div>
+            <button type="button" data-action="goto" data-screen="capture" class="w-btn-primary">${ICONS.plus}<span>录入单品</span></button>
+          </header>
+          <div class="w-sticky">
+            <div class="w-row w-scroll">
+              ${[{ key: 'all', label: '全部' }, ...CATEGORIES].map((c) => `<button type="button" data-action="set-wardrobe-cat" data-cat="${c.key}" class="w-tab-pill ${state.wardrobeCat === c.key ? 'on' : ''}"><span>${c.label}</span><span class="w-tab-count">${counts[c.key]}</span></button>`).join('')}
+            </div>
+          </div>
+          <div class="w-meta-bar">
+            <span class="w-meta-text">${label} · ${visible.length} 件</span>
+            <div class="w-row">
+              ${renderTagTrigger(state.wardrobeTagIds.length, 'wardrobe', true)}
+              <div class="w-density">
+                <button type="button" data-action="set-cols" data-cols="3" class="${state.wardrobeCols === 3 ? 'on' : ''}">${ICONS.grid3}</button>
+                <button type="button" data-action="set-cols" data-cols="2" class="${state.wardrobeCols === 2 ? 'on' : ''}">${ICONS.grid2}</button>
+              </div>
+            </div>
+          </div>
+          ${renderActiveStrip(state.wardrobeTagIds, 'wardrobe')}
+          <div class="${state.wardrobeCols === 3 ? 'w-grid-3' : 'w-grid-2'}">
+            ${visible.map((it) => `
+              <button type="button" data-action="open-item" data-id="${it.id}" class="w-tile-btn">
+                <div class="w-tile-box w-garment-surface">${GARMENT_SVGS[it.id] || ''}</div>
+                ${state.wardrobeCols === 2 ? `<div class="w-tile-caption">${CAT_MAP[it.category]}</div>` : ''}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderItemScreen() {
+      const item = state.items.find((i) => i.id === state.activeItemId) || state.items[0];
+      const itemTags = item.tagIds.map(getTagById).filter(Boolean);
+      const usedIn = state.outfits.filter((o) => o.itemIds.includes(item.id));
+      return `
+        <div class="w-screen">
+          <header class="w-subhead">
+            <button type="button" data-action="goto" data-screen="wardrobe" class="w-circle-btn">${ICONS.back}</button>
+            <h1>单品</h1>
+            <div class="w-circle-btn" style="color:var(--w-ink-2);">···</div>
+          </header>
+          <div class="w-hero w-garment-surface">${GARMENT_SVGS[item.id] || ''}</div>
+          <div class="w-row" style="margin-top:16px;gap:10px;">
+            <button type="button" data-action="goto" data-screen="create" class="w-btn-primary lg" style="flex:1.35;">${ICONS.sparkles}<span>用这件搭配</span></button>
+            <button type="button" class="w-btn-secondary" style="flex:1;">${ICONS.camera}<span>换照片</span></button>
+          </div>
+          <div class="w-info-card">
+            <div class="w-info-row" style="cursor:default;">
+              <span style="font-size:15px;font-weight:500;">品类</span>
+              <span style="color:var(--w-ink-2);">${CAT_MAP[item.category]} ›</span>
+            </div>
+            <button type="button" data-action="open-picker" data-target="item" class="w-info-row">
+              <span style="font-size:15px;font-weight:500;padding-top:2px;">标签</span>
+              <div class="w-chip-list">
+                ${itemTags.length ? itemTags.map((t) => `<span class="w-tag-chip">${escapeHtml(t.name)}</span>`).join('') : `<span style="color:var(--w-ink-3);">添加标签</span>`}
+                <span style="color:var(--w-ink-2);opacity:0.5;padding-left:2px;">›</span>
+              </div>
+            </button>
+          </div>
+          <section style="margin-top:20px;">
+            <div class="w-between" style="margin-bottom:10px;"><h2 style="margin:0;font-size:16px;font-weight:600;">关联搭配</h2><span class="w-meta-text">${usedIn.length} 套</span></div>
+            <div class="w-grid-2">
+              ${usedIn.slice(0, 2).map((o) => {
+                const oItems = o.itemIds.map((id) => state.items.find((i) => i.id === id)).filter(Boolean);
+                return `<button type="button" data-action="open-outfit" data-id="${o.id}" class="w-outfit-card w-garment-surface">${renderPuzzle(oItems)}</button>`;
+              }).join('')}
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    function renderCaptureScreen() {
+      const sorted = getSortedTags();
+      const q = normalizeTagName(state.captureInput);
+      const exists = q && state.tags.some((t) => tagKey(t.name) === tagKey(q));
+      return `
+        <div class="w-screen">
+          <header class="w-subhead">
+            <button type="button" data-action="goto" data-screen="wardrobe" class="w-circle-btn">${ICONS.back}</button>
+            <h1>录入单品</h1>
+            <div style="width:36px;"></div>
+          </header>
+          <div class="w-hero w-garment-surface" style="aspect-ratio:4/3;max-height:205px;">${GARMENT_SVGS.t2}</div>
+          <section style="margin-top:18px;">
+            <div class="w-between" style="margin-bottom:10px;"><h2 style="margin:0;font-size:15px;">选择品类</h2><span class="w-meta-text">${state.captureCat ? '已选择' : '必选'}</span></div>
+            <div class="w-pills-wrap">
+              ${CATEGORIES.map((c) => `<button type="button" data-action="set-capture-cat" data-cat="${c.key}" class="w-pill-opt ${state.captureCat === c.key ? 'on' : ''}">${c.label}</button>`).join('')}
+            </div>
+          </section>
+          <section style="margin-top:18px;">
+            <div class="w-between" style="margin-bottom:10px;"><h2 style="margin:0;font-size:15px;">标签</h2><span class="w-meta-text">${state.captureTagIds.length ? `已选 ${state.captureTagIds.length} 个` : '可选'}</span></div>
+            <form data-action="capture-add-tag" class="w-input-row" style="margin-bottom:10px;">
+              <input type="text" data-input="capture-tag" value="${escapeHtml(state.captureInput)}" maxlength="20" placeholder="输入新标签，回车创建并选中…" class="w-input" />
+              ${q ? `<button type="submit" class="w-btn-primary" style="height:38px;">${exists ? '选中' : '+ 新建'}</button>` : ''}
+            </form>
+            ${sorted.length ? `<div class="w-pills-wrap">${sorted.map((t) => `<button type="button" data-action="toggle-capture-tag" data-id="${t.id}" class="w-pill-opt ${state.captureTagIds.includes(t.id) ? 'on' : ''}">${escapeHtml(t.name)}</button>`).join('')}</div>` : `
+              <div style="padding:12px;border-radius:16px;background:var(--w-canvas);">
+                <div style="font-size:12px;color:var(--w-ink-2);margin-bottom:8px;">还没有标签，轻点灵感词快速创建：</div>
+                <div class="w-pills-wrap">${STARTER_SUGGESTIONS.map((w) => `<button type="button" data-action="starter-tag" data-target="capture" data-word="${w}" class="w-pill-opt dashed">+ ${w}</button>`).join('')}</div>
+              </div>
+            `}
+          </section>
+          <div style="display:grid;gap:10px;margin-top:22px;">
+            <button type="button" data-action="capture-save" data-next="again" class="w-btn-primary lg">存好，再拍一件</button>
+            <button type="button" data-action="capture-save" data-next="done" class="w-btn-secondary">存好，回衣橱</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderCreateScreen() {
+      const selected = state.createItemIds.map((id) => state.items.find((i) => i.id === id)).filter(Boolean);
+      const selectedTags = state.createTagIds.map(getTagById).filter(Boolean);
+      const suggested = getRecommendedOutfitTags().filter((t) => !state.createTagIds.includes(t.id));
+      const pickerItems = state.items.filter((i) => (state.createPickerCat === 'all' || i.category === state.createPickerCat) && matchesAllTags(i.tagIds, state.createPickerTagIds));
+      return `
+        <div class="w-screen with-dock">
+          <header class="w-subhead">
+            <button type="button" data-action="goto" data-screen="outfits" class="w-circle-btn">${ICONS.back}</button>
+            <h1>新建搭配</h1>
+            <div style="width:36px;"></div>
+          </header>
+          <div class="w-garment-surface" style="height:205px;border-radius:22px;border:1px solid var(--w-line);padding:6% 9%;display:flex;align-items:center;justify-content:center;box-shadow:var(--w-shadow-sm);">
+            ${selected.length ? renderPuzzle(selected) : `<div style="text-align:center;color:var(--w-ink-3);">在下方轻点单品即可实时预览</div>`}
+          </div>
+          ${selected.length ? `<div class="w-tray w-scroll">${selected.map((it) => `<div class="w-tray-item"><div class="w-tray-thumb w-garment-surface">${GARMENT_SVGS[it.id] || ''}</div><button type="button" data-action="toggle-create-item" data-id="${it.id}" class="w-tray-x">${ICONS.close}</button></div>`).join('')}</div>` : ''}
+          <section class="w-card-box">
+            <div class="w-between">
+              <div class="w-row" style="font-size:13px;font-weight:500;">${ICONS.tag}<span>搭配标签</span><span class="w-meta-text">${selectedTags.length ? `${selectedTags.length} 个` : '可选'}</span></div>
+              <button type="button" data-action="open-picker" data-target="createOutfit" class="w-clear-chip">+ 编辑 / 新建</button>
+            </div>
+            ${selectedTags.length ? `<div class="w-pills-wrap" style="margin-top:8px;">${selectedTags.map((t) => `<button type="button" data-action="toggle-create-tag" data-id="${t.id}" class="w-active-chip"><span>${escapeHtml(t.name)}</span>${ICONS.close}</button>`).join('')}</div>` : ''}
+            ${suggested.length ? `<div class="w-row w-scroll" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--w-line);"><span class="w-meta-text" style="flex:0 0 auto;font-size:12px;">来自已选单品</span>${suggested.map((t) => `<button type="button" data-action="toggle-create-tag" data-id="${t.id}" class="w-pill-opt dashed" style="height:26px;padding:0 10px;font-size:12px;">+ ${escapeHtml(t.name)}</button>`).join('')}</div>` : ''}
+          </section>
+          <section style="margin-top:16px;">
+            <div class="w-between" style="margin-bottom:8px;">
+              <div class="w-row"><h2 style="margin:0;font-size:15px;">选择单品</h2><span class="w-meta-text">${pickerItems.length} 件可选</span></div>
+              ${renderTagTrigger(state.createPickerTagIds.length, 'createPicker', true)}
+            </div>
+            <div class="w-row w-scroll" style="padding-bottom:8px;">
+              ${[{ key: 'all', label: '全部' }, ...CATEGORIES].map((c) => `<button type="button" data-action="set-picker-cat" data-cat="${c.key}" class="w-tab-pill sm ${state.createPickerCat === c.key ? 'on' : ''}">${c.label}</button>`).join('')}
+            </div>
+            ${renderActiveStrip(state.createPickerTagIds, 'createPicker')}
+            <div class="w-grid-3">
+              ${pickerItems.map((it) => {
+                const picked = state.createItemIds.includes(it.id);
+                return `<button type="button" data-action="toggle-create-item" data-id="${it.id}" class="w-tile-btn"><div class="w-tile-box w-garment-surface ${picked ? 'picked' : ''}">${GARMENT_SVGS[it.id] || ''}${picked ? `<span class="w-check">${ICONS.check}</span>` : ''}</div></button>`;
+              }).join('')}
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    function renderOutfitDetailScreen() {
+      const outfit = state.outfits.find((o) => o.id === state.activeOutfitId) || state.outfits[0];
+      const oItems = outfit.itemIds.map((id) => state.items.find((i) => i.id === id)).filter(Boolean);
+      const oTags = outfit.tagIds.map(getTagById).filter(Boolean);
+      return `
+        <div class="w-screen with-dock">
+          <header class="w-subhead">
+            <button type="button" data-action="goto" data-screen="outfits" class="w-circle-btn">${ICONS.back}</button>
+            <h1>搭配</h1>
+            <button type="button" data-action="toggle-fav" data-id="${outfit.id}" class="w-circle-btn">${outfit.favorite ? ICONS.heartOn : ICONS.heartOff}</button>
+          </header>
+          <div class="w-stage w-garment-surface">${renderPuzzle(oItems)}</div>
+          <button type="button" data-action="open-picker" data-target="outfit" class="w-card-box w-between" style="width:100%;cursor:pointer;">
+            <div class="w-row" style="flex-wrap:wrap;flex:1;">
+              <span class="w-row" style="font-size:13px;color:var(--w-ink-2);margin-right:4px;">${ICONS.tag}<span>标签</span></span>
+              ${oTags.length ? oTags.map((t) => `<span class="w-tag-chip">${escapeHtml(t.name)}</span>`).join('') : `<span style="color:var(--w-ink-3);font-size:13px;">给这套搭配添加标签…</span>`}
+            </div>
+            <span class="w-clear-chip">编辑</span>
+          </button>
+          <section style="margin-top:20px;">
+            <div class="w-between" style="margin-bottom:10px;"><h2 style="margin:0;font-size:16px;">包含单品</h2><span class="w-meta-text">${oItems.length} 件</span></div>
+            <div class="w-grid-3">
+              ${oItems.map((it) => `<button type="button" data-action="open-item" data-id="${it.id}" class="w-tile-btn"><div class="w-tile-box w-garment-surface">${GARMENT_SVGS[it.id] || ''}</div><div class="w-tile-caption" style="font-size:12px;">${CAT_MAP[it.category]}</div></button>`).join('')}
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    function renderDock() {
+      const dock = document.getElementById('phone-dock');
+      if (state.screen === 'create') {
+        const count = state.createItemIds.length;
+        dock.classList.remove('hidden');
+        dock.innerHTML = `<div class="dock-pill"><div class="w-row"><span style="font-size:13px;font-weight:500;">已选 ${count} 件</span>${count > 0 ? `<button type="button" data-action="clear-create-items" class="w-clear-chip">清空</button>` : ''}</div><button type="button" data-action="save-create-outfit" class="w-btn-primary" style="height:40px;padding:0 20px;" ${count ? '' : 'disabled'}>保存搭配</button></div>`;
+      } else if (state.screen === 'outfitDetail') {
+        const o = state.outfits.find((x) => x.id === state.activeOutfitId) || state.outfits[0];
+        dock.classList.remove('hidden');
+        dock.innerHTML = `<div class="dock-pill" style="padding:6px;"><button type="button" data-action="toggle-fav" data-id="${o.id}" class="w-clear-chip" style="height:40px;padding:0 16px;display:inline-flex;align-items:center;gap:6px;background:${o.favorite ? 'var(--w-accent-soft)' : 'var(--w-canvas)'};color:${o.favorite ? 'var(--w-accent)' : 'var(--w-ink)'};">${o.favorite ? ICONS.heartOn : ICONS.heartOff}<span>${o.favorite ? '已收藏' : '收藏'}</span></button><button type="button" data-action="goto" data-screen="create" class="w-btn-primary" style="flex:1;height:40px;">${ICONS.edit}<span>编辑搭配</span></button></div>`;
+      } else {
+        dock.classList.add('hidden');
+        dock.innerHTML = '';
+      }
+    }
+
+    function renderOverlay() {
+      const el = document.getElementById('phone-overlay');
+      const ov = state.overlay;
+      if (!ov) { el.classList.remove('active'); el.innerHTML = ''; return; }
+      el.classList.add('active');
+
+      if (ov.type === 'filter' && ov.confirmDeleteId) {
+        const target = getTagById(ov.confirmDeleteId);
+        const u = target ? getTagUsage(target.id) : { itemCount: 0, outfitCount: 0, total: 0 };
+        el.innerHTML = `
+          <div class="dialog-mask" data-action="cancel-delete-tag">
+            <div class="dialog-panel" onclick="event.stopPropagation()">
+              <h2 style="margin:0;font-size:18px;">删除「${escapeHtml(target?.name || '')}」？</h2>
+              <p style="margin:10px 0 20px;font-size:13px;color:var(--w-ink-2);line-height:1.6;">
+                ${u.total > 0 ? `这个标签关联了 ${u.itemCount} 件单品和 ${u.outfitCount} 套搭配。删除仅移除标签，不会删除衣物和搭配。` : '这个标签尚未关联任何单品或搭配，删除后将从标签库移除。'}
+              </p>
+              <div class="w-grid-2">
+                <button type="button" data-action="cancel-delete-tag" class="w-btn-secondary" style="height:42px;">取消</button>
+                <button type="button" data-action="confirm-delete-tag" data-id="${ov.confirmDeleteId}" class="w-btn-primary" style="height:42px;background:var(--w-accent);">删除标签</button>
+              </div>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (ov.type === 'filter') {
+        const sorted = getSortedTags();
+        const isManage = ov.mode === 'manage';
+        const isOutfits = ov.scope === 'outfits';
+        const matchCount = isOutfits
+          ? state.outfits.filter((o) => (state.outfitsTab === 'all' || o.favorite) && matchesAllTags(o.tagIds, ov.draftIds)).length
+          : state.items.filter((i) => ((ov.scope === 'wardrobe' ? state.wardrobeCat : state.createPickerCat) === 'all' || i.category === (ov.scope === 'wardrobe' ? state.wardrobeCat : state.createPickerCat)) && matchesAllTags(i.tagIds, ov.draftIds)).length;
+
+        el.innerHTML = `
+          <div class="sheet-mask" data-action="close-overlay">
+            <section class="sheet-panel" onclick="event.stopPropagation()">
+              <div class="grabber"></div>
+              <header class="w-between" style="margin-bottom:12px;">
+                <h2 style="margin:0;font-size:18px;">${isManage ? '管理标签' : '按标签筛选'}</h2>
+                <div class="w-row">
+                  <button type="button" data-action="toggle-filter-mode" class="w-clear-chip">${isManage ? '返回筛选' : '管理标签'}</button>
+                  <button type="button" data-action="close-overlay" class="w-circle-btn" style="width:30px;height:30px;background:var(--w-canvas);border:0;">${ICONS.close}</button>
+                </div>
+              </header>
+              <div style="flex:1;overflow-y:auto;">
+                ${isManage ? `
+                  <form data-action="manage-create-tag" class="w-input-row" style="margin-bottom:12px;">
+                    <input type="text" data-input="manage-new" value="${escapeHtml(ov.newTagText || '')}" maxlength="20" placeholder="新建标签名称…" class="w-input" />
+                    <button type="submit" class="w-btn-primary" style="height:38px;">新建</button>
+                  </form>
+                  ${sorted.length ? sorted.map((t) => {
+                    const u = getTagUsage(t.id);
+                    const editing = ov.editingTagId === t.id;
+                    return `<div class="w-between" style="padding:10px 0;border-top:1px solid var(--w-line);">${editing ? `
+                      <form data-action="submit-rename" data-id="${t.id}" class="w-input-row" style="width:100%;">
+                        <input type="text" data-input="rename" value="${escapeHtml(ov.renameText)}" maxlength="20" class="w-input" style="height:34px;" />
+                        <button type="submit" class="w-btn-primary" style="height:34px;padding:0 12px;">保存</button>
+                        <button type="button" data-action="cancel-rename" class="w-clear-chip" style="height:34px;">取消</button>
+                      </form>` : `
+                      <div><div style="font-size:14px;font-weight:500;">${escapeHtml(t.name)}</div><div class="w-meta-text" style="font-size:12px;">${u.itemCount} 件单品 · ${u.outfitCount} 套搭配</div></div>
+                      <div class="w-row">
+                        <button type="button" data-action="start-rename" data-id="${t.id}" class="w-circle-btn" style="width:32px;height:32px;background:var(--w-bg);border:0;color:var(--w-ink-2);">${ICONS.edit}</button>
+                        <button type="button" data-action="ask-delete-tag" data-id="${t.id}" class="w-circle-btn" style="width:32px;height:32px;background:var(--w-accent-soft);border:0;color:var(--w-accent);">${ICONS.trash}</button>
+                      </div>`}</div>`;
+                  }).join('') : `<div style="padding:24px 0;text-align:center;color:var(--w-ink-3);">标签库还是空的，在上方输入名称即可创建。</div>`}
+                ` : sorted.length ? `
+                  <div class="w-meta-text" style="margin-bottom:10px;">可多选，同时包含所选标签才会显示（AND 交集）</div>
+                  <div class="w-pills-wrap">
+                    ${sorted.map((t) => {
+                      const on = ov.draftIds.includes(t.id);
+                      const u = getTagUsage(t.id);
+                      return `<button type="button" data-action="toggle-draft-tag" data-id="${t.id}" class="w-pill-opt ${on ? 'on' : ''}">${escapeHtml(t.name)} <span class="w-tab-count">${isOutfits ? u.outfitCount : u.itemCount}</span></button>`;
+                    }).join('')}
+                  </div>
+                ` : `<div style="padding:24px 0;text-align:center;color:var(--w-ink-2);">还没有自定义标签。<br/><button type="button" data-action="toggle-filter-mode" class="w-btn-primary" style="margin-top:12px;">去新建第一个标签</button></div>`}
+              </div>
+              ${!isManage && sorted.length ? `<div style="display:grid;grid-template-columns:1fr 1.6fr;gap:10px;padding-top:14px;margin-top:10px;border-top:1px solid var(--w-line);"><button type="button" data-action="clear-draft-tags" class="w-btn-secondary" style="height:44px;">重置</button><button type="button" data-action="apply-filter" class="w-btn-primary" style="height:44px;">查看 ${matchCount} ${isOutfits ? '套搭配' : '件单品'}</button></div>` : ''}
+            </section>
+          </div>
+        `;
+        return;
+      }
+
+      if (ov.type === 'picker') {
+        const sorted = getSortedTags();
+        const q = normalizeTagName(ov.query || '');
+        const filtered = q ? sorted.filter((t) => t.name.toLowerCase().includes(q.toLowerCase())) : sorted;
+        const exact = q && state.tags.some((t) => tagKey(t.name) === tagKey(q));
+        let currentIds = [];
+        let title = '编辑标签';
+        let rec = [];
+        if (ov.target === 'item') {
+          currentIds = (state.items.find((i) => i.id === state.activeItemId) || {}).tagIds || [];
+          title = '单品标签';
+        } else if (ov.target === 'outfit') {
+          currentIds = (state.outfits.find((o) => o.id === state.activeOutfitId) || {}).tagIds || [];
+          title = '搭配标签';
+        } else {
+          currentIds = state.createTagIds;
+          title = '搭配标签';
+          rec = getRecommendedOutfitTags();
+        }
+
+        el.innerHTML = `
+          <div class="sheet-mask" data-action="close-overlay">
+            <section class="sheet-panel" onclick="event.stopPropagation()">
+              <div class="grabber"></div>
+              <header class="w-between" style="margin-bottom:12px;">
+                <h2 style="margin:0;font-size:18px;">${title}</h2>
+                <button type="button" data-action="close-overlay" class="w-circle-btn" style="width:30px;height:30px;background:var(--w-canvas);border:0;">${ICONS.close}</button>
+              </header>
+              <form data-action="picker-create-tag" class="w-input-row" style="margin-bottom:12px;">
+                <input type="text" data-input="picker-query" value="${escapeHtml(ov.query || '')}" maxlength="20" placeholder="搜索或输入新标签，回车即建…" class="w-input" />
+                ${q && !exact ? `<button type="submit" class="w-btn-primary" style="height:38px;">+ 新建</button>` : ''}
+              </form>
+              <div style="flex:1;overflow-y:auto;">
+                ${rec.length && !q ? `<div class="w-meta-text" style="margin-bottom:6px;">来自已选单品</div><div class="w-pills-wrap" style="margin-bottom:12px;">${rec.map((t) => `<button type="button" data-action="picker-toggle-tag" data-id="${t.id}" class="w-pill-opt ${currentIds.includes(t.id) ? 'on' : 'dashed'}">${currentIds.includes(t.id) ? '✓ ' : '+ '}${escapeHtml(t.name)}</button>`).join('')}</div>` : ''}
+                ${filtered.length ? `<div class="w-pills-wrap">${filtered.map((t) => `<button type="button" data-action="picker-toggle-tag" data-id="${t.id}" class="w-pill-opt ${currentIds.includes(t.id) ? 'on' : ''}">${escapeHtml(t.name)}</button>`).join('')}</div>` : state.tags.length === 0 ? `
+                  <div style="padding:12px;border-radius:16px;background:var(--w-canvas);">
+                    <div style="font-size:12px;color:var(--w-ink-2);margin-bottom:8px;">还没有自定义标签，点灵感词立即创建：</div>
+                    <div class="w-pills-wrap">${STARTER_SUGGESTIONS.map((w) => `<button type="button" data-action="starter-tag" data-target="${ov.target}" data-word="${w}" class="w-pill-opt dashed">+ ${w}</button>`).join('')}</div>
+                  </div>
+                ` : `<div style="padding:16px 0;text-align:center;color:var(--w-ink-3);">未找到「${escapeHtml(q)}」，按回车或点击「+ 新建」即可创建。</div>`}
+              </div>
+              <button type="button" data-action="close-overlay" class="w-btn-primary lg" style="margin-top:16px;">完成</button>
+            </section>
+          </div>
+        `;
+      }
+    }
+
+    const SCREEN_META = [
+      {
+        id: 'outfits',
+        label: '搭配页',
+        badge: '留白画册卡片 + 标签筛选',
+        title: '搭配页：留白拼图卡片，支持收藏与标签交集筛选',
+        points: [
+          '搭配卡片左下角留白，只保留浅石膏画布上的拼图与右上角收藏心形。',
+          '顶部「全部 / 收藏」旁配有轻量「标签」按钮与「换一批」随机排序。',
+          '严格按搭配自身标签筛选，选中后在网格上方展示已选标签条。',
+        ],
+        quickActions: [{ label: '打开搭配标签筛选', action: 'quick-open-filter', scope: 'outfits' }],
+      },
+      {
+        id: 'wardrobe',
+        label: '衣橱页',
+        badge: '多选 AND 筛选 + 2/3 列切换',
+        title: '衣橱页：品类横滑 + 轻量标签筛选与列数切换',
+        points: [
+          '在数量与 3/2 列切换之间放入轻量化「标签」按钮，平时不占首屏额外行高。',
+          '支持在筛选弹窗内切入「管理标签」新建、重命名与删除共享标签。',
+          '单品卡片保持纯净不堆叠标签，点击单品进入详情页编辑。',
+        ],
+        quickActions: [
+          { label: '打开标签筛选弹窗', action: 'quick-open-filter', scope: 'wardrobe' },
+          { label: '打开标签管理', action: 'quick-open-manage', scope: 'wardrobe' },
+        ],
+      },
+      {
+        id: 'create',
+        label: '新建搭配',
+        badge: '单品标签推荐 + 选衣筛选 + 固定底栏',
+        title: '新建/编辑搭配：实时拼图预览与双层标签赋能',
+        points: [
+          '上方实时预览按品类分区的拼图，下方托盘可一键移除已选单品。',
+          '「搭配标签」卡片自动提取已选单品的高频标签作为一键推荐。',
+          '下方「选择单品」区复用同一套「标签」筛选按钮，底部保存栏固定贴底。',
+        ],
+        quickActions: [
+          { label: '按标签筛选可选单品', action: 'quick-open-filter', scope: 'createPicker' },
+          { label: '打开搭配标签选择器', action: 'quick-open-picker', target: 'createOutfit' },
+        ],
+      },
+      {
+        id: 'outfitDetail',
+        label: '搭配详情',
+        badge: '详情页直编标签 + 固定底栏',
+        title: '搭配详情页：大图欣赏、直编标签与包含单品跳转',
+        points: [
+          '拼图下方直接展示搭配标签条，点「编辑」即可拉起选择器，无需进入完整编辑器。',
+          '下方展示包含单品网格，可点击任意单品跳转单品详情。',
+        ],
+        quickActions: [{ label: '编辑这套搭配的标签', action: 'quick-open-picker', target: 'outfit' }],
+      },
+      {
+        id: 'item',
+        label: '单品详情',
+        badge: '品类与标签并列 + 关联搭配',
+        title: '单品详情页：自然融入信息卡的标签管理',
+        points: [
+          '信息卡在「品类」下方并列「标签」行，轻点即可拉起底部选择器即输即建。',
+          '展示关联搭配，并支持「用这件搭配」一键预选该单品进入搭配页。',
+        ],
+        quickActions: [{ label: '打开单品标签选择器', action: 'quick-open-picker', target: 'item' }],
+      },
+      {
+        id: 'capture',
+        label: '录入单品',
+        badge: '并行录入 · 非必填标签',
+        title: '录入单品页：抠图期间并行选品类与标签',
+        points: [
+          '品类下方提供可选标签区与快捷输入框，充分利用 AI 去背景等待时间。',
+          '空标签库时自动显示一键灵感词（通勤/休闲/春夏/秋冬），点击才入库。',
+        ],
+        quickActions: [],
+      },
+      {
+        id: 'login',
+        label: '口令登录',
+        badge: 'v0.2.1 · 长期 HttpOnly Cookie',
+        title: '口令登录页：替代浏览器原生 Basic Auth 弹窗',
+        points: [
+          '无需用户名，单输入框输入共享口令即可（原型示例口令：2026，输错可体验剩余次数提示）。',
+          '登录成功后下发 180 天滑动续期 HttpOnly Cookie，iOS 主屏独立 App 重启不掉登录。',
+        ],
+        quickActions: [],
+      },
+    ];
+
+    function renderAll() {
+      document.getElementById('screen-nav').innerHTML = SCREEN_META.map((m) => `<button type="button" data-action="goto" data-screen="${m.id}" class="nav-pill ${state.screen === m.id ? 'active' : ''}">${m.label}</button>`).join('');
+      document.getElementById('btn-cold-start').textContent = state.emptyDemo ? '切回示例标签库' : '模拟空标签库冷启动';
+
+      const vp = document.getElementById('phone-viewport');
+      const top = vp.scrollTop;
+      if (state.screen === 'login') vp.innerHTML = renderLoginScreen();
+      else if (state.screen === 'outfits') vp.innerHTML = renderOutfitsScreen();
+      else if (state.screen === 'wardrobe') vp.innerHTML = renderWardrobeScreen();
+      else if (state.screen === 'item') vp.innerHTML = renderItemScreen();
+      else if (state.screen === 'capture') vp.innerHTML = renderCaptureScreen();
+      else if (state.screen === 'create') vp.innerHTML = renderCreateScreen();
+      else if (state.screen === 'outfitDetail') vp.innerHTML = renderOutfitDetailScreen();
+      vp.scrollTop = top;
+
+      const tabbar = document.getElementById('phone-tabbar');
+      if (state.screen === 'outfits' || state.screen === 'wardrobe') {
+        tabbar.classList.remove('hidden');
+        tabbar.innerHTML = `
+          <button type="button" data-action="goto" data-screen="outfits" class="${state.screen === 'outfits' ? 'on' : ''}">${ICONS.tabOutfits}<span>搭配</span></button>
+          <button type="button" data-action="goto" data-screen="wardrobe" class="${state.screen === 'wardrobe' ? 'on' : ''}">${ICONS.tabWardrobe}<span>衣橱</span></button>
+        `;
+      } else {
+        tabbar.classList.add('hidden');
+        tabbar.innerHTML = '';
+      }
+
+      renderDock();
+      renderOverlay();
+
+      const meta = SCREEN_META.find((m) => m.id === state.screen);
+      document.getElementById('note-badge').textContent = meta.badge;
+      document.getElementById('note-title').textContent = meta.title;
+      document.getElementById('note-points').innerHTML = meta.points.map((p) => `<li>${p}</li>`).join('');
+      document.getElementById('note-actions').innerHTML = meta.quickActions.map((a) => `<button type="button" data-action="${a.action}" ${a.scope ? `data-scope="${a.scope}"` : ''} ${a.target ? `data-target="${a.target}"` : ''} class="w-btn-primary" style="height:32px;font-size:12px;">${a.label}</button>`).join('');
+
+      const sorted = getSortedTags();
+      document.getElementById('pool-count').textContent = `${sorted.length} 个标签`;
+      document.getElementById('pool-list').innerHTML = sorted.length
+        ? sorted.map((t) => { const u = getTagUsage(t.id); return `<span class="pool-chip"><strong>${escapeHtml(t.name)}</strong><span style="color:var(--subtle);font-variant-numeric:tabular-nums;">${u.itemCount}衣 · ${u.outfitCount}搭</span></span>`; }).join('')
+        : `<span style="font-size:12px;color:var(--muted);">当前标签库为空，可在「录入单品」或弹窗内点击灵感词创建。</span>`;
+    }
+
+    function openFilter(scope, mode = 'filter') {
+      const current = scope === 'wardrobe' ? state.wardrobeTagIds : scope === 'outfits' ? state.outfitsTagIds : state.createPickerTagIds;
+      state.overlay = { type: 'filter', scope, mode, draftIds: [...current], editingTagId: null, renameText: '', newTagText: '', confirmDeleteId: null };
+      renderAll();
+    }
+
+    function toggleTargetTag(target, tagId) {
+      if (target === 'item') {
+        const it = state.items.find((i) => i.id === state.activeItemId);
+        if (it) it.tagIds = it.tagIds.includes(tagId) ? it.tagIds.filter((x) => x !== tagId) : [...it.tagIds, tagId];
+      } else if (target === 'outfit') {
+        const o = state.outfits.find((x) => x.id === state.activeOutfitId);
+        if (o) o.tagIds = o.tagIds.includes(tagId) ? o.tagIds.filter((x) => x !== tagId) : [...o.tagIds, tagId];
+      } else if (target === 'createOutfit') {
+        state.createTagIds = state.createTagIds.includes(tagId) ? state.createTagIds.filter((x) => x !== tagId) : [...state.createTagIds, tagId];
+      } else if (target === 'capture') {
+        state.captureTagIds = state.captureTagIds.includes(tagId) ? state.captureTagIds.filter((x) => x !== tagId) : [...state.captureTagIds, tagId];
+      }
+    }
+
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      const a = btn.dataset.action;
+      if (a === 'goto') { state.screen = btn.dataset.screen; state.overlay = null; document.getElementById('phone-viewport').scrollTop = 0; renderAll(); }
+      else if (a === 'toggle-reveal') { state.loginRevealed = !state.loginRevealed; renderAll(); }
+      else if (a === 'set-wardrobe-cat') { state.wardrobeCat = btn.dataset.cat; renderAll(); }
+      else if (a === 'set-cols') { state.wardrobeCols = Number(btn.dataset.cols); renderAll(); }
+      else if (a === 'set-outfits-tab') { state.outfitsTab = btn.dataset.tab; renderAll(); }
+      else if (a === 'shuffle-outfits') { state.outfits = [...state.outfits].reverse(); showToast('已随机换一批'); renderAll(); }
+      else if (a === 'toggle-fav') { const o = state.outfits.find((x) => x.id === btn.dataset.id); if (o) o.favorite = !o.favorite; renderAll(); }
+      else if (a === 'open-item') { state.activeItemId = btn.dataset.id; state.screen = 'item'; state.overlay = null; document.getElementById('phone-viewport').scrollTop = 0; renderAll(); }
+      else if (a === 'open-outfit') { state.activeOutfitId = btn.dataset.id; state.screen = 'outfitDetail'; state.overlay = null; document.getElementById('phone-viewport').scrollTop = 0; renderAll(); }
+      else if (a === 'open-filter' || a === 'quick-open-filter') { openFilter(btn.dataset.scope, 'filter'); }
+      else if (a === 'quick-open-manage') { openFilter(btn.dataset.scope, 'manage'); }
+      else if (a === 'open-picker' || a === 'quick-open-picker') { state.overlay = { type: 'picker', target: btn.dataset.target, query: '' }; renderAll(); }
+      else if (a === 'close-overlay') { state.overlay = null; renderAll(); }
+      else if (a === 'toggle-filter-mode' && state.overlay?.type === 'filter') { state.overlay.mode = state.overlay.mode === 'filter' ? 'manage' : 'filter'; state.overlay.editingTagId = null; renderAll(); }
+      else if (a === 'toggle-draft-tag' && state.overlay?.type === 'filter') { const id = btn.dataset.id; state.overlay.draftIds = state.overlay.draftIds.includes(id) ? state.overlay.draftIds.filter((x) => x !== id) : [...state.overlay.draftIds, id]; renderAll(); }
+      else if (a === 'clear-draft-tags' && state.overlay?.type === 'filter') { state.overlay.draftIds = []; renderAll(); }
+      else if (a === 'apply-filter' && state.overlay?.type === 'filter') {
+        const { scope, draftIds } = state.overlay;
+        if (scope === 'wardrobe') state.wardrobeTagIds = [...draftIds];
+        else if (scope === 'outfits') state.outfitsTagIds = [...draftIds];
+        else state.createPickerTagIds = [...draftIds];
+        state.overlay = null;
+        renderAll();
+      } else if (a === 'remove-filter-tag') {
+        const { scope, id } = btn.dataset;
+        if (scope === 'wardrobe') state.wardrobeTagIds = state.wardrobeTagIds.filter((x) => x !== id);
+        else if (scope === 'outfits') state.outfitsTagIds = state.outfitsTagIds.filter((x) => x !== id);
+        else state.createPickerTagIds = state.createPickerTagIds.filter((x) => x !== id);
+        renderAll();
+      } else if (a === 'clear-filter-tags') {
+        const { scope } = btn.dataset;
+        if (scope === 'wardrobe') state.wardrobeTagIds = [];
+        else if (scope === 'outfits') state.outfitsTagIds = [];
+        else state.createPickerTagIds = [];
+        renderAll();
+      } else if (a === 'start-rename' && state.overlay?.type === 'filter') { const t = getTagById(btn.dataset.id); state.overlay.editingTagId = btn.dataset.id; state.overlay.renameText = t ? t.name : ''; renderAll(); }
+      else if (a === 'cancel-rename' && state.overlay?.type === 'filter') { state.overlay.editingTagId = null; renderAll(); }
+      else if (a === 'ask-delete-tag' && state.overlay?.type === 'filter') { state.overlay.confirmDeleteId = btn.dataset.id; renderAll(); }
+      else if (a === 'cancel-delete-tag' && state.overlay?.type === 'filter') { state.overlay.confirmDeleteId = null; renderAll(); }
+      else if (a === 'confirm-delete-tag' && state.overlay?.type === 'filter') { deleteTag(btn.dataset.id); state.overlay.draftIds = state.overlay.draftIds.filter((x) => x !== btn.dataset.id); state.overlay.confirmDeleteId = null; showToast('已删除标签'); renderAll(); }
+      else if (a === 'picker-toggle-tag' && state.overlay?.type === 'picker') { toggleTargetTag(state.overlay.target, btn.dataset.id); renderAll(); }
+      else if (a === 'starter-tag') { const res = createTagIfNew(btn.dataset.word); if (res.tag) { toggleTargetTag(btn.dataset.target, res.tag.id); showToast(`已创建并选中「${res.tag.name}」`); } renderAll(); }
+      else if (a === 'set-capture-cat') { state.captureCat = btn.dataset.cat; renderAll(); }
+      else if (a === 'toggle-capture-tag') { toggleTargetTag('capture', btn.dataset.id); renderAll(); }
+      else if (a === 'capture-save') { showToast('已存入衣橱'); state.captureTagIds = []; state.captureInput = ''; if (btn.dataset.next === 'done') state.screen = 'wardrobe'; renderAll(); }
+      else if (a === 'toggle-create-item') { const id = btn.dataset.id; state.createItemIds = state.createItemIds.includes(id) ? state.createItemIds.filter((x) => x !== id) : [...state.createItemIds, id]; renderAll(); }
+      else if (a === 'clear-create-items') { state.createItemIds = []; renderAll(); }
+      else if (a === 'toggle-create-tag') { toggleTargetTag('createOutfit', btn.dataset.id); renderAll(); }
+      else if (a === 'set-picker-cat') { state.createPickerCat = btn.dataset.cat; renderAll(); }
+      else if (a === 'save-create-outfit') {
+        if (!state.createItemIds.length) return;
+        const fresh = { id: 'f-' + Date.now(), itemIds: [...state.createItemIds], favorite: false, tagIds: [...state.createTagIds] };
+        state.outfits.unshift(fresh);
+        state.activeOutfitId = fresh.id;
+        state.screen = 'outfitDetail';
+        showToast('搭配已保存');
+        renderAll();
+      }
+    });
+
+    document.addEventListener('input', (e) => {
+      const inp = e.target;
+      const kind = inp.dataset?.input;
+      if (!kind) return;
+      const pos = inp.selectionStart;
+      if (kind === 'login-passcode') { state.loginPasscode = inp.value; state.loginError = ''; renderAll(); }
+      else if (kind === 'capture-tag') { state.captureInput = inp.value; renderAll(); }
+      else if (kind === 'picker-query' && state.overlay?.type === 'picker') { state.overlay.query = inp.value; renderAll(); }
+      else if (kind === 'manage-new' && state.overlay?.type === 'filter') { state.overlay.newTagText = inp.value; return; }
+      else if (kind === 'rename' && state.overlay?.type === 'filter') { state.overlay.renameText = inp.value; return; }
+      const next = document.querySelector(`[data-input="${kind}"]`);
+      if (next) { next.focus(); if (typeof pos === 'number') next.setSelectionRange(pos, pos); }
+    });
+
+    document.addEventListener('submit', (e) => {
+      const form = e.target.closest('form[data-action]');
+      if (!form) return;
+      e.preventDefault();
+      const a = form.dataset.action;
+      if (a === 'submit-login') {
+        const val = state.loginPasscode.trim();
+        if (!val || state.loginAttemptsLeft <= 0) return;
+        if (val === '2026') {
+          state.loginPasscode = '';
+          state.loginError = '';
+          state.loginAttemptsLeft = 5;
+          state.screen = 'outfits';
+          showToast('登录成功，会话将长期保持');
+        } else {
+          state.loginAttemptsLeft -= 1;
+          state.loginError = state.loginAttemptsLeft > 0 ? `口令不正确，还可尝试 ${state.loginAttemptsLeft} 次。` : '尝试次数过多，请 15 分钟后再试。';
+        }
+        renderAll();
+      } else if (a === 'capture-add-tag') {
+        const res = createTagIfNew(state.captureInput);
+        if (res.error) { showToast(res.error); return; }
+        if (!state.captureTagIds.includes(res.tag.id)) state.captureTagIds.push(res.tag.id);
+        state.captureInput = '';
+        renderAll();
+      } else if (a === 'picker-create-tag' && state.overlay?.type === 'picker') {
+        const res = createTagIfNew(state.overlay.query);
+        if (res.error) { showToast(res.error); return; }
+        toggleTargetTag(state.overlay.target, res.tag.id);
+        state.overlay.query = '';
+        renderAll();
+      } else if (a === 'manage-create-tag' && state.overlay?.type === 'filter') {
+        const res = createTagIfNew(state.overlay.newTagText);
+        if (res.error) { showToast(res.error); return; }
+        if (res.existed) { showToast('已有同名标签'); return; }
+        state.overlay.newTagText = '';
+        renderAll();
+      } else if (a === 'submit-rename' && state.overlay?.type === 'filter') {
+        const err = renameTag(form.dataset.id, state.overlay.renameText);
+        if (err) { showToast(err); return; }
+        state.overlay.editingTagId = null;
+        showToast('标签已重命名');
+        renderAll();
+      }
+    });
+
+    document.getElementById('btn-cold-start').addEventListener('click', () => {
+      const nextEmpty = !state.emptyDemo;
+      const prev = state.screen;
+      state = createInitialState(nextEmpty);
+      state.screen = nextEmpty ? 'capture' : prev;
+      renderAll();
+    });
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      state = createInitialState(false);
+      renderAll();
+    });
+
+    renderAll();
+  </script>
 </body>
 </html>

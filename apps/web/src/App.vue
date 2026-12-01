@@ -74,6 +74,12 @@ page {
   background-color: rgba(24, 24, 27, 0.07) !important;
 }
 
+/* uni-tabbar 层级为 998，uni-popup 移动端默认 99 会被底栏遮挡；
+   提升至 999 压过底栏，同时因 DOM 位于系统 uni-toast(999) 之前仍不遮挡提示 */
+.uni-popup {
+  z-index: 999 !important;
+}
+
 .t-title  { font-size: var(--fs-title);  font-weight: 600; line-height: 1.3; letter-spacing: -0.02em; }
 .t-body   { font-size: var(--fs-body);   font-weight: 400; }
 .t-action { font-size: var(--fs-action); font-weight: 500; }
