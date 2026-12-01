@@ -90,7 +90,7 @@ test('单品、照片和搭配编辑跨重启保留，归档引用和衣橱边�
   }
 
   const first = await start()
-  let item: { id: string; wardrobeId: string; originalUri: string; cutoutStatus: string }
+  let item: { id: string; wardrobeId: string; originalUri: string; cutoutUri: string | null; cutoutStatus: string }
   let outfit: { id: string; itemIds: string[]; favorite: boolean }
   try {
     const upload = await fetch(first.rootUrl + '/api/items', { method: 'POST', body: photoForm('top') })
@@ -147,8 +147,12 @@ test('单品、照片和搭配编辑跨重启保留，归档引用和衣橱边�
     assert.deepEqual(await (await fetch(second.rootUrl + '/api/items?category=shoes')).json(), [])
     assert.deepEqual(await (await fetch(second.rootUrl + `/api/items/${item.id}`)).json(), item)
     const photo = await fetch(second.rootUrl + item.originalUri)
-    assert.equal(photo.headers.get('content-type'), 'image/webp')
-    assert.deepEqual(Buffer.from(await photo.arrayBuffer()), webp)
+    assert.equal(photo.headers.get('content-type'), 'image/jpeg')
+    assert.deepEqual(Buffer.from(await photo.arrayBuffer()), jpeg)
+    assert.ok(item.cutoutUri)
+    const cutoutPhoto = await fetch(second.rootUrl + item.cutoutUri)
+    assert.equal(cutoutPhoto.headers.get('content-type'), 'image/webp')
+    assert.deepEqual(Buffer.from(await cutoutPhoto.arrayBuffer()), webp)
 
     const outfitUrl = second.rootUrl + '/api/outfits/' + outfit.id
     assert.deepEqual(await (await fetch(outfitUrl)).json(), outfit)

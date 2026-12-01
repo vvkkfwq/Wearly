@@ -1,6 +1,6 @@
 # Wearly 上线手册
 
-本手册适用于单台 Linux 服务器。Docker Compose 运行三个服务，Caddy 提供 H5 与 HTTPS，衣橱 API 负责共享口令登录、长期会话保护、SQLite 与照片存储，抠图服务使用镜像内的 CPU 模型。公网只需要访问 Caddy 的 TCP 80 和 443 端口。
+本手册适用于单台 Linux 服务器（推荐 2 核及以上 CPU、4 GB 内存或开启 2 GB Swap，以满足本地 `isnet-general-use` 抠图单张约 2.2–2.4 GiB 的推理峰值内存）。Docker Compose 运行三个服务，Caddy 提供 H5 与 HTTPS，衣橱 API 负责共享口令登录、长期会话保护、SQLite 与照片存储，抠图服务使用镜像内的 CPU 模型。公网只需要访问 Caddy 的 TCP 80 和 443 端口。
 
 ## 首次上线
 
@@ -30,7 +30,7 @@
 | --- | --- |
 | H5 / Caddy | 在无痕窗口访问首页应自动进入口令登录页，未登录访问 `/api/items` 和照片直链应返回 `401`；`/apple-touch-icon.png` 和 `/manifest.webmanifest` 应直接返回 `200`，支持手机「添加到主屏幕」。输入口令后两台手机应看到同一个衣橱，且重启主屏 App 后保持登录。 |
 | 衣橱 API | 第一次登录的衣橱为空。用一台手机完成录入，另一台能看到单品和照片。`docker compose restart api` 后无需重新登录，照片内容仍可读。 |
-| 抠图服务 | `docker compose ps` 中 `cutout` 应显示 `healthy`。录入时看到照片预览自动变为透明成图。停掉 `cutout` 后用一张新的照片试录，失败时应保留原有数据且不新增单品。运行 `docker compose start cutout` 恢复服务后，在原页面重试。 |
+| 抠图服务 | `docker compose ps` 中 `cutout` 应显示 `healthy`。录入时看到照片预览自动变为透明成图，保存后在单品详情页可执行「重新去背景」。停掉 `cutout` 后用一张新的照片试录，失败时应保留原有数据且不新增单品。运行 `docker compose start cutout` 恢复服务后，在原页面重试。 |
 
 遇到启动问题，用 `sudo docker compose logs --tail=100 web api cutout` 查看日志。容器启动后，用手机访问公网域名，确认 DNS、HTTPS 证书和登录都正常。
 

@@ -2,6 +2,18 @@
 
 本文件记录 Wearly 的主要版本变更与自托管升级说明，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [Unreleased]
+
+### 新增与优化
+- **本地 CPU 抠图模型升级**：`apps/cutout` 从 `u2netp`（`320×320`，4.4 MB）升级为 `isnet-general-use`（`1024×1024`，约 170 MiB），大幅改善袖子与衣身夹缝白底残留及复杂边缘分割精度；通过关闭 ONNX Runtime 持久化 CPU 内存池与 Linux `malloc_trim(0)` 控制推理后内存回落。
+- **640px 透明成图与无色偏边缘后处理**：输出最长边由 `320px` 提升至 `640px`（`quality=92` 高质量有损透明 WebP，单张约 25–45 KB）；新增测地边缘去底色溢色（不跨透明缝隙串色、不改动不透明衣物原色）与向量化智能小孤岛清理（滤除远处极小噪点，完整保留双鞋、细肩带与半透明细节）。
+- **1024px 原图持久化留存与重跑去背景**：`POST /api/items` 与 `PUT /api/items/:id/photo` 改为独占落盘并同时保留 1024px `.jpg` 原图与 640px `.webp` 成图（含半写/事务/并发冲突回滚清理与在线备份一致），新录入及换照单品可在详情页直接触发「重新去背景」；向后兼容历史/演示 `.webp` 单品，API 调用抠图超时放宽至 30 秒。
+
+### 升级注意（自托管）
+- 本次变更无数据库表结构迁移，完全兼容旧数据与已有快照。
+- **必须重建 `cutout` 容器**：升级时需将 `cutout` 加入构建命令（如 `docker compose up -d --build --wait` 或 `docker compose build web api cutout`），构建阶段会下载约 170 MiB 的 `isnet-general-use.onnx`。
+- **内存建议**：`cutout` 加载后常驻约 400 MiB，单张 `1024×1024` 推理瞬时峰值约 2.2–2.4 GiB，推荐部署在 4 GB 内存或启用 2 GB Swap 的 Linux 主机上。
+
 ## [0.2.1] - 2026-11-30
 
 ### 新增

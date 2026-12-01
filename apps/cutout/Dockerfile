@@ -4,7 +4,8 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /bin/uv
 ENV UV_PYTHON_DOWNLOADS=never \
     U2NET_HOME=/opt/models \
     NUMBA_CACHE_DIR=/opt/numba-cache \
-    OMP_NUM_THREADS=2
+    OMP_NUM_THREADS=2 \
+    MALLOC_ARENA_MAX=2
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project --no-cache

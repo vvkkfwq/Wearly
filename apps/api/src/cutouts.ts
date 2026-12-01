@@ -19,7 +19,7 @@ async function generate(endpoint: URL, jpeg: Buffer) {
     method: 'POST',
     headers: { 'Content-Type': 'image/jpeg' },
     body: new Uint8Array(jpeg),
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(30_000),
     redirect: 'error',
   })
   if (!response.ok || response.headers.get('content-type') !== 'image/webp' || !response.body) {

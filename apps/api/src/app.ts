@@ -7,7 +7,7 @@ import { type AuthConfig, type AuthRuntimeOptions, registerAuth } from './auth.t
 import { createCutoutWorker } from './cutouts.ts'
 import { LOCAL_WARDROBE_ID, transaction } from './db.ts'
 import { registerOutfits } from './outfits.ts'
-import { saveCutout } from './photos.ts'
+import { savePhotoWithCutout } from './photos.ts'
 import { createTagStore, registerTags, validTagIds } from './tags.ts'
 
 const CATEGORIES = new Set(['top', 'bottom', 'dress', 'outer', 'shoes', 'bag', 'accessory'])
@@ -213,10 +213,10 @@ export function createApp(
     const id = randomUUID()
     const tagUnavailable = new Error('Tag unavailable')
     try {
-      const item = await saveCutout(imageDirectory, webp, (key) =>
+      const item = await savePhotoWithCutout(imageDirectory, req.file!.buffer, webp, ({ originalKey, cutoutKey }) =>
         transaction(db, () => {
           if (tagIds && !tagStore.tagsExist(tagIds)) throw tagUnavailable
-          const created = insertItem.get(id, LOCAL_WARDROBE_ID, category, key, key, Date.now())
+          const created = insertItem.get(id, LOCAL_WARDROBE_ID, category, originalKey, cutoutKey, Date.now())
           if (tagIds) tagStore.setItemTags(id, tagIds)
           return created
         }))
@@ -267,9 +267,9 @@ export function createApp(
     if (!webp) return
     const photoChanged = new Error('Photo changed during cutout')
     try {
-      // Keep the old display photo until the new file is ready and still matches this update.
-      const item = await saveCutout(imageDirectory, webp, (key) => {
-        const updated = replacePhoto.get(key, key, LOCAL_WARDROBE_ID, id, current.original_key)
+      // Keep the old display photo until the new files are ready and still match this update.
+      const item = await savePhotoWithCutout(imageDirectory, req.file!.buffer, webp, ({ originalKey, cutoutKey }) => {
+        const updated = replacePhoto.get(originalKey, cutoutKey, LOCAL_WARDROBE_ID, id, current.original_key)
         if (!updated) throw photoChanged
         return updated
       })

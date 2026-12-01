@@ -61,7 +61,7 @@ npm --prefix apps/api run seed
 npm --prefix apps/api run backup -- apps/api/data/demo apps/api/data/backups/demo-2026-11-18
 ```
 
-使用一个尚不存在的快照目录。命令可在 API 运行时执行。它先用 SQLite `VACUUM INTO` 取得一致的数据库视图，再复制该视图引用的原图与抠图，并记录文件校验和。换照片使用新文件键，旧文件保留供尚在进行的快照读取。快照只包含数据库仍引用的照片。 [SQLite VACUUM INTO](https://www.sqlite.org/lang_vacuum.html#vacuuminto)
+使用一个尚不存在的快照目录。命令可在 API 运行时执行。新录入与换照单品会在 `photos/` 中同时保留 1024 px `.jpg` 原图与 640 px `.webp` 抠图（演示和历史单品继续兼容 `.webp`）。备份先用 SQLite `VACUUM INTO` 取得一致的数据库视图，再复制该视图引用的全部原图与抠图，并记录文件校验和。换照片使用新文件键，旧文件保留供尚在进行的快照读取。快照只包含数据库仍引用的照片。 [SQLite VACUUM INTO](https://www.sqlite.org/lang_vacuum.html#vacuuminto)
 
 ## 恢复路径 A：重建初始演示
 

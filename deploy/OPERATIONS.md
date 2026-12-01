@@ -171,7 +171,7 @@ sudo docker compose up -d --no-build --no-deps --force-recreate api
 | 接口返回 `401` 或跳回登录页 | 未登录或更换口令后这是正常的。确认 `.env` 中 `WEARLY_PASSCODE`（或 `WEARLY_PASSCODE_HASH`）已配置且已重建 `api`。 |
 | 登录提示尝试次数过多（`429`） | 防爆破限流已触发（15 分钟内连续输错 5 次），等待锁定时间结束或核对口令后重试。 |
 | 页面能打开，衣橱加载失败 | 看 `sudo docker compose ps` 和 `sudo docker compose logs --tail=100 api`，确认 API 健康、数据盘可写。 |
-| 衣橱可看，照片预览失败 | 看 `sudo docker compose logs --tail=100 cutout api`。确认模型就绪后重新选图或点重试。 |
+| 衣橱可看，照片预览失败 | 看 `sudo docker compose logs --tail=100 cutout api`。确认模型就绪且 `cutout` 未因内存不足重启（单张 `isnet-general-use` 推理峰值约 2.2–2.4 GiB，建议主机具备 4 GB 内存或启用 2 GB Swap），就绪后重新选图或点重试。 |
 | 容器处于 `exited` 或 `unhealthy` | 先看对应服务的日志。修复原因后，用 `sudo docker compose up -d --no-build --wait` 启动已有镜像。 |
 
 保留 Caddy 的证书卷和 `/srv/wearly` 数据目录。日常看日志、重启服务和更新镜像都可以沿用现有存储。
