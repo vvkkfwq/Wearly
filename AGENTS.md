@@ -35,3 +35,13 @@
 **实测先行与诚实验收边界。** 引入或替换模型、核心算法或编码参数前，先产出可复现的对比数据（画质/效果、耗时、峰值内存、体积）由用户拍板后再改生产代码。如实区分本机（macOS）验证与目标自托管主机（Linux Docker，4 核 4 GB）容器验收，未在目标容器实机执行的项必须明确标注为待实机复验。
 
 **测试质量与自托管数据一致性。** 交付前必须跑通受影响模块的全部 `type-check`、`test`、`build`（`apps/api`、`apps/web`、`apps/cutout`）。并发冲突、后台任务与在线备份测试必须使用确定性同步点，禁止靠 `sleep` 赌时序，并覆盖写盘半途失败与事务回滚。照片/文件写入坚持先独占创建并刷盘成功再发库，任何失败只清理本次新建文件且绝不误删同名旧文件；换照发布新键并保留旧文件，确保在线 `VACUUM INTO` 备份一致。
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are tracked in GitHub Issues (`vvkkfwq/Wearly`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
