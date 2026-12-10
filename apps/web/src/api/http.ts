@@ -27,6 +27,10 @@ export function isUnauthorizedError(error: unknown): boolean {
   return error instanceof ApiError && error.status === 401 && error.code !== 'invalid_passcode'
 }
 
+export function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError'
+}
+
 export function requireOk(response: Response) {
   if (!response.ok) {
     if (response.status === 401) unauthorizedHandler?.()

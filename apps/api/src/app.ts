@@ -123,6 +123,9 @@ function respondAiError(error: unknown, res: Response, signal: AbortSignal): boo
   if (error instanceof AiError) {
     if (error.code === 'ai_aborted') return true
     if (error.retryAfter !== undefined) res.set('Retry-After', String(error.retryAfter))
+    if (error.code === 'ai_unavailable' && error.message === 'Server shutting down') {
+      res.set('Connection', 'close')
+    }
     res.status(error.status).json({ error: error.code })
     return true
   }
@@ -535,7 +538,10 @@ export function createApp(
     const current = findItem.get(LOCAL_WARDROBE_ID, id) as ItemRow | undefined
     if (!current) return res.status(404).json({ error: 'item_not_found' })
 
-    const useStudio = aiService.enabled && (!cutoutUrl || settingsStore.getStoredAiStudioDefault(LOCAL_WARDROBE_ID))
+    const useStudio = settingsStore.shouldUseAiStudio(LOCAL_WARDROBE_ID, {
+      aiEnabled: aiService.enabled,
+      cutoutEnabled: Boolean(cutoutUrl),
+    })
     const photoChanged = new Error('Photo changed during cutout')
     const abortedError = new Error('Client disconnected before publish')
 

@@ -162,13 +162,19 @@ export function createAiService(options: AiServiceOptions) {
 
     try {
       const result = await task(combinedSignal)
-      if (clientSignal.aborted || shutdownController.signal.aborted) {
-        throw new AiError('ai_aborted', 499, 'Request aborted')
+      if (clientSignal.aborted) {
+        throw new AiError('ai_aborted', 499, 'Client disconnected')
+      }
+      if (shutdownController.signal.aborted) {
+        throw new AiError('ai_unavailable', 503, 'Server shutting down')
       }
       return result
     } catch (error) {
-      if (clientSignal.aborted || shutdownController.signal.aborted) {
-        throw new AiError('ai_aborted', 499, 'Request aborted')
+      if (clientSignal.aborted) {
+        throw new AiError('ai_aborted', 499, 'Client disconnected')
+      }
+      if (shutdownController.signal.aborted) {
+        throw new AiError('ai_unavailable', 503, 'Server shutting down')
       }
       if (timeoutSignal.aborted) {
         throw new AiError('ai_timeout', 504, `AI ${kind} timed out`)
@@ -281,16 +287,6 @@ export function createAiService(options: AiServiceOptions) {
 
     deleteCachedProfile(wardrobeId: string, jpeg: Buffer): void {
       profileCache.delete(`${wardrobeId}:${sha256Hex(jpeg)}`)
-    },
-
-    consumeCachedProfile(wardrobeId: string, jpeg: Buffer): string | null {
-      const now = getNow()
-      const key = `${wardrobeId}:${sha256Hex(jpeg)}`
-      const entry = profileCache.get(key)
-      if (!entry) return null
-      profileCache.delete(key)
-      if (entry.expiresAt <= now) return null
-      return JSON.stringify(entry.profile)
     },
 
     abortAll() {

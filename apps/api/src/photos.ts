@@ -11,6 +11,15 @@ export interface SavePhotoOptions {
   syncFile?: (handle: FileHandle) => Promise<void>
 }
 
+export function isValidWebp(buffer: Buffer): boolean {
+  return (
+    buffer.length >= 20 &&
+    buffer.toString('ascii', 0, 4) === 'RIFF' &&
+    buffer.toString('ascii', 8, 12) === 'WEBP' &&
+    buffer.readUInt32LE(4) === buffer.length - 8
+  )
+}
+
 async function writeExclusiveFile(
   path: string,
   bytes: Uint8Array,

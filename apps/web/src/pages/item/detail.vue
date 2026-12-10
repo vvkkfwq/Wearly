@@ -38,7 +38,7 @@
           :is="'button'"
           type="button"
           class="strip-btn"
-          @click="cancelStudio"
+          @click="cancelActiveWork('已取消，保留当前图片。')"
         >
           取消
         </component>
@@ -80,7 +80,7 @@
           type="button"
           class="secondary-cta"
           :class="{ full: item.archived }"
-          @click="cancelReplacePhoto"
+          @click="cancelActiveWork('已取消换照，保留原来的照片。')"
         >
           取消换照
         </component>
@@ -209,7 +209,7 @@
 import { computed, ref } from 'vue'
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { generateItemStudio } from '@/api/ai'
-import { isUnauthorizedError } from '@/api/http'
+import { isAbortError, isUnauthorizedError } from '@/api/http'
 import { getItem, listItems, replaceItemPhoto, retryItemCutout, updateItem } from '@/api/items'
 import { listOutfits } from '@/api/outfits'
 import { getSettings } from '@/api/settings'
@@ -224,7 +224,7 @@ import CutoutProgress from '@/components/CutoutProgress.vue'
 import GarmentImage from '@/components/GarmentImage.vue'
 import OutfitCard from '@/components/OutfitCard.vue'
 import TagPickerPopup from '@/components/TagPickerPopup.vue'
-import type { Category, Item, Outfit, Tag, WardrobeSettings } from '@/domain/types'
+import { effectiveAiStudioDefault, type Category, type Item, type Outfit, type Tag, type WardrobeSettings } from '@/domain/types'
 
 type DetailWorkMode = 'idle' | 'studio' | 'replacePhoto' | 'localRetry'
 
@@ -258,11 +258,7 @@ const isBusy = computed(() =>
 
 const progressLabel = computed(() => {
   if (activeMode.value === 'studio') return '正在生成 AI 棚拍图…'
-  if (
-    activeMode.value === 'replacePhoto' &&
-    settings.value.aiEnabled &&
-    (!settings.value.cutoutEnabled || settings.value.aiStudioDefault)
-  ) {
+  if (activeMode.value === 'replacePhoto' && effectiveAiStudioDefault(settings.value)) {
     return '正在生成 AI 棚拍图…'
   }
   return '正在本地去背景…'
@@ -284,10 +280,6 @@ const archiveMessage = computed(() => usedIn.value.length
   ? `这件衣服用在 ${usedIn.value.length} 套搭配里，移出后仍会显示在那些搭配中。`
   : '这件单品将从衣橱和新建搭配的列表中移除。'
 )
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError'
-}
 
 function mergeItemMedia(fresh: Item) {
   if (!item.value || item.value.id !== fresh.id) return
@@ -459,28 +451,27 @@ async function selectCategory(category: Category) {
   }
 }
 
-async function onGenerateStudio() {
-  if (!item.value || isBusy.value) return
-  if (!settings.value.aiEnabled) {
-    uni.showToast({ title: '请先在服务端配置 AI Key', icon: 'none' })
-    return
-  }
-  const itemId = item.value.id
+async function runAbortableWork(
+  mode: 'studio' | 'replacePhoto',
+  cancelMessage: string,
+  task: (signal: AbortSignal) => Promise<Item>,
+  onFailure: () => void,
+) {
   const controller = new AbortController()
   activeAbort = controller
-  activeMode.value = 'studio'
+  activeMode.value = mode
   studioError.value = false
   cancelNotice.value = ''
   const startedAt = performance.now()
   let aborted = false
   try {
-    const updated = await generateItemStudio(itemId, controller.signal)
-    if (controller.signal.aborted) {
+    const updated = await task(controller.signal)
+    if (controller.signal.aborted || activeAbort !== controller) {
       aborted = true
       return
     }
     await waitForMinimumCutoutProgress(startedAt)
-    if (controller.signal.aborted) {
+    if (controller.signal.aborted || activeAbort !== controller) {
       aborted = true
       return
     }
@@ -488,25 +479,47 @@ async function onGenerateStudio() {
   } catch (error) {
     if (controller.signal.aborted || isAbortError(error)) {
       aborted = true
-      cancelNotice.value = '已取消，保留当前图片。'
+      if (activeAbort === controller) {
+        cancelNotice.value = cancelMessage
+      }
       return
     }
-    if (isUnauthorizedError(error)) return
-    studioError.value = true
+    if (activeAbort !== controller || isUnauthorizedError(error)) return
+    onFailure()
   } finally {
-    if (!aborted) await waitForMinimumCutoutProgress(startedAt)
-    if (activeAbort === controller) activeAbort = undefined
-    if (activeMode.value === 'studio') activeMode.value = 'idle'
+    if (!aborted && activeAbort === controller) {
+      await waitForMinimumCutoutProgress(startedAt)
+    }
+    if (activeAbort === controller) {
+      activeAbort = undefined
+      activeMode.value = 'idle'
+    }
   }
 }
 
-function cancelStudio() {
-  if (activeMode.value !== 'studio') return
-  activeAbort?.abort()
+function cancelActiveWork(notice: string) {
+  if (activeMode.value !== 'studio' && activeMode.value !== 'replacePhoto') return
+  const controller = activeAbort
   activeAbort = undefined
+  controller?.abort()
   activeMode.value = 'idle'
   studioError.value = false
-  cancelNotice.value = '已取消，保留当前图片。'
+  cancelNotice.value = notice
+}
+
+function onGenerateStudio() {
+  if (!item.value || isBusy.value) return
+  if (!settings.value.aiEnabled) {
+    uni.showToast({ title: '请先在服务端配置 AI Key', icon: 'none' })
+    return
+  }
+  const itemId = item.value.id
+  void runAbortableWork(
+    'studio',
+    '已取消，保留当前图片。',
+    (signal) => generateItemStudio(itemId, signal),
+    () => { studioError.value = true },
+  )
 }
 
 function changePhoto() {
@@ -514,52 +527,18 @@ function changePhoto() {
   uni.chooseImage({
     count: 1,
     sourceType: ['camera', 'album'],
-    success: async (res) => {
+    success: (res) => {
       const file = (res.tempFiles as unknown as File[])[0]
       if (!file || !item.value || isBusy.value) return
       const itemId = item.value.id
-      const controller = new AbortController()
-      activeAbort = controller
-      activeMode.value = 'replacePhoto'
-      studioError.value = false
-      cancelNotice.value = ''
-      const startedAt = performance.now()
-      let aborted = false
-      try {
-        const next = await replaceItemPhoto(itemId, file, controller.signal)
-        if (controller.signal.aborted) {
-          aborted = true
-          return
-        }
-        await waitForMinimumCutoutProgress(startedAt)
-        if (controller.signal.aborted) {
-          aborted = true
-          return
-        }
-        mergeItemMedia(next)
-      } catch (error) {
-        if (controller.signal.aborted || isAbortError(error)) {
-          aborted = true
-          cancelNotice.value = '已取消换照，保留原来的照片。'
-          return
-        }
-        if (isUnauthorizedError(error)) return
-        uni.showToast({ title: '换照失败，已保留原来的照片', icon: 'none' })
-      } finally {
-        if (!aborted) await waitForMinimumCutoutProgress(startedAt)
-        if (activeAbort === controller) activeAbort = undefined
-        if (activeMode.value === 'replacePhoto') activeMode.value = 'idle'
-      }
+      void runAbortableWork(
+        'replacePhoto',
+        '已取消换照，保留原来的照片。',
+        (signal) => replaceItemPhoto(itemId, file, signal),
+        () => uni.showToast({ title: '换照失败，已保留原来的照片', icon: 'none' }),
+      )
     },
   })
-}
-
-function cancelReplacePhoto() {
-  if (activeMode.value !== 'replacePhoto') return
-  activeAbort?.abort()
-  activeAbort = undefined
-  activeMode.value = 'idle'
-  cancelNotice.value = '已取消换照，保留原来的照片。'
 }
 
 async function retryCutout() {

@@ -22,10 +22,15 @@ export function createSettingsStore(db: DatabaseSync, getNow: () => number = () 
       updated_at = excluded.updated_at
   `)
 
+  function getStoredAiStudioDefault(wardrobeId: string): boolean {
+    const row = findSetting.get(wardrobeId) as { ai_studio_default: number } | undefined
+    return row ? Boolean(row.ai_studio_default) : true
+  }
+
   return {
-    getStoredAiStudioDefault(wardrobeId: string): boolean {
-      const row = findSetting.get(wardrobeId) as { ai_studio_default: number } | undefined
-      return row ? Boolean(row.ai_studio_default) : true
+    getStoredAiStudioDefault,
+    shouldUseAiStudio(wardrobeId: string, options: { aiEnabled: boolean; cutoutEnabled: boolean }): boolean {
+      return options.aiEnabled && (!options.cutoutEnabled || getStoredAiStudioDefault(wardrobeId))
     },
     setAiStudioDefault(wardrobeId: string, value: boolean): boolean {
       upsertSetting.run(wardrobeId, value ? 1 : 0, getNow())

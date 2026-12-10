@@ -428,7 +428,9 @@ async function createTestHarness(options: {
     async close(cleanup = !options.existingDbDir) {
       app.shutdown()
       server.closeAllConnections()
-      await server[Symbol.asyncDispose]()
+      if (server.listening) {
+        await server[Symbol.asyncDispose]()
+      }
       db.close()
       if (cleanup) await rm(root, { recursive: true, force: true })
     },
@@ -641,13 +643,36 @@ test('studio-preview 令牌复用、哈希校验、TTL 过期、double-submit in
     assert.deepEqual(await wrongPhotoSave.json(), { error: 'studio_preview_expired' })
     assert.equal(ark.pendingStudioCount(), 0)
 
-    // 3. 事务提交前失败（tag_unavailable）必须释放 inUse 锁，允许用同一令牌重试保存而不二次付费
-    const badTagSave = await fetch(`${h.base}/api/items`, {
+    // 3. 事务提交前失败（在 acquireStudioPreview 锁定 inUse 后、落盘期间删除标签触发事务内 409 tag_unavailable）
+    // 必须清理刚写的文件并释放 inUse 锁，允许用同一令牌重试保存而不二次付费
+    const tempTagRes = await fetch(`${h.base}/api/tags`, {
       method: 'POST',
-      body: photoForm({ category: 'top', studioPreviewToken: token, tagIds: JSON.stringify(['missing-tag']) }),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '将删除标签' }),
     })
+    const tempTag = await tempTagRes.json() as { id: string }
+    const rollbackGate = { hit: deferred(), release: deferred() }
+    pauseNextSync = rollbackGate
+    const postAcquireFail = fetch(`${h.base}/api/items`, {
+      method: 'POST',
+      body: photoForm({ category: 'top', studioPreviewToken: token, tagIds: JSON.stringify([tempTag.id]) }),
+    })
+    await rollbackGate.hit.promise
+    // 此时 acquireStudioPreview 已将 token 置为 inUse=true
+    const duringRollback = await fetch(`${h.base}/api/items`, {
+      method: 'POST',
+      body: photoForm({ category: 'top', studioPreviewToken: token }),
+    })
+    assert.equal(duringRollback.status, 409)
+    assert.deepEqual(await duringRollback.json(), { error: 'studio_preview_in_use' })
+    // 删除标签后放行，事务内触发 tag_unavailable 并释放 inUse 锁
+    assert.equal((await fetch(`${h.base}/api/tags/${tempTag.id}`, { method: 'DELETE' })).status, 204)
+    rollbackGate.release.resolve()
+    const badTagSave = await postAcquireFail
     assert.equal(badTagSave.status, 409)
     assert.deepEqual(await badTagSave.json(), { error: 'tag_unavailable' })
+    assert.deepEqual(await readdir(h.photos), [])
+    assert.equal(ark.pendingStudioCount(), 0)
 
     // 4. 并发 double-submit：首次保存停在 fsync 期间，第二次提交同一 token 返回 409 studio_preview_in_use
     // 同时再生成 16 个新预览，验证 inUse 槽位不会被 LRU 淘汰
@@ -1150,6 +1175,21 @@ test('客户端断连立即取消并释放并发槽、区分 504 ai_timeout，�
     const afterLocalAbort = await (await fetch(`${h2.base}/api/items/${baseItem.id}`)).json() as typeof baseItem
     assert.equal(afterLocalAbort.originalUri, baseItem.originalUri)
     assert.deepEqual((await readdir(h2.photos)).sort(), filesBaseline)
+
+    // 6. 服务端 shutdown (SIGTERM) 立即中止在途 AI 请求并向客户端返回 503，使 server.close() 快速排空
+    const inflightShutdown = fetch(`${h2.base}/api/ai/studio-preview`, {
+      method: 'POST',
+      body: photoForm({}, variantJpeg(16)),
+    })
+    const shutdownCall = await ark.nextStudio()
+    h2.app.shutdown()
+    h2.server.closeIdleConnections()
+    const serverClosed = new Promise<void>((resolve, reject) => {
+      h2.server.close((error) => (error ? reject(error) : resolve()))
+    })
+    const [shutdownRes] = await Promise.all([inflightShutdown, shutdownCall.aborted, serverClosed])
+    assert.equal(shutdownRes.status, 503)
+    assert.deepEqual(await shutdownRes.json(), { error: 'ai_unavailable' })
   } finally {
     await h2.close()
     await ark.close()

@@ -23,6 +23,11 @@ export interface WardrobeSettings {
   cutoutEnabled: boolean
 }
 
+/** 根据服务端设置计算是否实际默认走 AI 棚拍图（未配本地抠图时强制开启） */
+export function effectiveAiStudioDefault(settings: WardrobeSettings): boolean {
+  return settings.aiEnabled && (!settings.cutoutEnabled || settings.aiStudioDefault)
+}
+
 export interface RecognizeResult {
   category: Category | null
   matchedTagIds: string[]

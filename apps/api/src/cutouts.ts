@@ -3,7 +3,7 @@ import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { LOCAL_WARDROBE_ID } from './db.ts'
-import { saveCutout } from './photos.ts'
+import { isValidWebp, saveCutout } from './photos.ts'
 
 const MAX_CUTOUT_BYTES = 1024 * 1024
 const MAX_PREVIEWS = 8
@@ -43,8 +43,7 @@ async function generate(endpoint: URL, jpeg: Buffer, signal?: AbortSignal) {
     parts.push(value)
   }
   const webp = Buffer.concat(parts, size)
-  if (size < 20 || webp.toString('ascii', 0, 4) !== 'RIFF' ||
-      webp.toString('ascii', 8, 12) !== 'WEBP' || webp.readUInt32LE(4) !== size - 8) {
+  if (!isValidWebp(webp)) {
     throw new Error('Invalid WebP response')
   }
   return webp

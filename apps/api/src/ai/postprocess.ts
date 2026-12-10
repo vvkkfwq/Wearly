@@ -1,4 +1,5 @@
 import sharp from 'sharp'
+import { isValidWebp } from '../photos.ts'
 import { AiError } from './config.ts'
 
 // 限制 libvips 缓存与线程数，保证 4 核 4 GB 主机内存可控。
@@ -12,15 +13,6 @@ export const MAX_STUDIO_WEBP_BYTES = 2 * 1024 * 1024
 
 export interface PostprocessOptions {
   maxBytes?: number
-}
-
-function isValidWebp(buffer: Buffer): boolean {
-  return (
-    buffer.length >= 20 &&
-    buffer.toString('ascii', 0, 4) === 'RIFF' &&
-    buffer.toString('ascii', 8, 12) === 'WEBP' &&
-    buffer.readUInt32LE(4) === buffer.length - 8
-  )
 }
 
 export async function postprocessStudioPng(

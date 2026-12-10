@@ -8,7 +8,7 @@
         <text class="upload-title">拍摄或导入衣物照片</text>
         <text class="upload-sub">
           {{
-            settings.aiEnabled && (!settings.cutoutEnabled || settings.aiStudioDefault)
+            effectiveAiStudioDefault(settings)
               ? '自动生成影棚平铺图并识别品类标签，上身照也适用'
               : '自动去除背景，支持同时选择品类与标签'
           }}
@@ -50,23 +50,25 @@
         </view>
         <view class="strip-actions">
           <template v-if="isProcessing">
-            <component
-              v-if="preview.activeWork === 'studio' && settings.cutoutEnabled && !preview.priorReady"
-              :is="'button'"
-              type="button"
-              class="strip-btn"
-              @click="switchToLocalCutout"
-            >
-              改用本地抠图
-            </component>
-            <component
-              :is="'button'"
-              type="button"
-              class="strip-btn"
-              @click="cancelActiveWork"
-            >
-              取消
-            </component>
+            <template v-if="preview.activeWork === 'studio'">
+              <component
+                v-if="settings.cutoutEnabled && !preview.priorReady"
+                :is="'button'"
+                type="button"
+                class="strip-btn"
+                @click="switchToLocalCutout"
+              >
+                改用本地抠图
+              </component>
+              <component
+                :is="'button'"
+                type="button"
+                class="strip-btn"
+                @click="cancelActiveWork"
+              >
+                取消
+              </component>
+            </template>
           </template>
           <template v-else-if="!settings.aiEnabled">
             <component
@@ -257,7 +259,7 @@ import CatalogPageHeader from '@/components/CatalogPageHeader.vue'
 import CutoutProgress from '@/components/CutoutProgress.vue'
 import TagPicker from '@/components/TagPicker.vue'
 import { previewStudioShot, recognizeItem } from '@/api/ai'
-import { ApiError, isUnauthorizedError } from '@/api/http'
+import { ApiError, isAbortError, isUnauthorizedError } from '@/api/http'
 import { createItem, previewItemCutout } from '@/api/items'
 import { getSettings } from '@/api/settings'
 import { listTags } from '@/api/tags'
@@ -281,7 +283,7 @@ import { waitForMinimumCutoutProgress } from '@/domain/cutoutProgress'
 import { normalizeImage } from '@/domain/normalizeImage'
 import { pickGarmentPhoto } from '@/domain/pickGarmentPhoto'
 import { MAX_ENTITY_TAGS, tagNameKey } from '@/domain/tags'
-import type { Category, ImageSource, Tag, WardrobeSettings } from '@/domain/types'
+import { effectiveAiStudioDefault, type Category, type ImageSource, type Tag, type WardrobeSettings } from '@/domain/types'
 
 type Shot = { url: string; jpeg: Promise<Blob> }
 
@@ -439,10 +441,6 @@ const errorBannerText = computed(() => {
   }
   return '去背景失败，照片尚未保存，可重试或换照。'
 })
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError'
-}
 
 function revokeObjectUrl(url: string | null | undefined) {
   if (url) URL.revokeObjectURL(url)
@@ -662,14 +660,10 @@ async function setPhoto(file: Blob) {
   const currentSettings = await settingsPromise
   if (preview.value.photoGen !== gen || shot.value !== source) return
 
-  const defaultToStudio =
-    currentSettings.aiEnabled && (!currentSettings.cutoutEnabled || currentSettings.aiStudioDefault)
-  if (defaultToStudio) {
+  if (effectiveAiStudioDefault(currentSettings)) {
     void runPreview('studio', source)
   } else if (currentSettings.cutoutEnabled) {
     void runPreview('cutout', source)
-  } else if (currentSettings.aiEnabled) {
-    void runPreview('studio', source)
   } else {
     const failed = finishPreviewFailure(preview.value, gen, preview.value.workSeq, 'cutout')
     preview.value = failed.next
@@ -970,9 +964,9 @@ async function save(next: 'again' | 'done') {
 
 .brief-eyebrow {
   color: var(--ink-3);
-  font-size: var(--fs-tab);
+  font-size: var(--fs-label);
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
 }
 
 .brief-text {

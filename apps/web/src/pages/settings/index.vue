@@ -92,7 +92,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import { getSession, logout, type AuthSession } from '@/api/auth'
 import { ApiError, isUnauthorizedError } from '@/api/http'
 import { getSettings, updateSettings } from '@/api/settings'
-import type { WardrobeSettings } from '@/domain/types'
+import { effectiveAiStudioDefault, type WardrobeSettings } from '@/domain/types'
 
 const settings = ref<WardrobeSettings | null>(null)
 const session = ref<AuthSession | null>(null)
@@ -115,11 +115,9 @@ const canToggleStudioDefault = computed(() =>
   Boolean(settings.value?.aiEnabled && settings.value?.cutoutEnabled),
 )
 
-const effectiveToggleOn = computed(() => {
-  if (!settings.value?.aiEnabled) return false
-  if (!settings.value.cutoutEnabled) return true
-  return settings.value.aiStudioDefault
-})
+const effectiveToggleOn = computed(() =>
+  settings.value ? effectiveAiStudioDefault(settings.value) : false,
+)
 
 const toggleSubtitle = computed(() => {
   if (!settings.value) return ''
