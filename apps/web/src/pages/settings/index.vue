@@ -12,20 +12,21 @@
 
     <template v-else-if="settings">
       <section class="settings-section" aria-labelledby="settings-ai-heading">
-        <h2 id="settings-ai-heading" class="section-caption">AI 棚拍与识别</h2>
+        <h2 id="settings-ai-heading" class="section-caption">AI 增强</h2>
         <view class="settings-card">
           <view class="setting-row static">
             <view class="setting-copy">
-              <text class="setting-title">AI 服务状态</text>
+              <text class="setting-title">AI 服务</text>
               <text class="setting-sub">
                 {{
                   settings.aiEnabled
-                    ? '已通过宿主机环境变量配置就绪'
-                    : '未检测到 AI Key，当前以零成本本地抠图运行'
+                    ? '支持棚拍成图与自动识别'
+                    : '暂未接入，当前使用免费本地抠图'
                 }}
               </text>
             </view>
             <span class="status-pill" :class="{ ready: settings.aiEnabled }">
+              <span class="status-dot" aria-hidden="true" />
               {{ statusBadgeText }}
             </span>
           </view>
@@ -40,7 +41,7 @@
             @click="onToggleStudioDefault"
           >
             <view class="setting-copy">
-              <text class="setting-title">录入时默认使用 AI 棚拍图</text>
+              <text class="setting-title">录入默认生成棚拍图</text>
               <text class="setting-sub">{{ toggleSubtitle }}</text>
             </view>
             <span class="switch-track" :class="{ on: effectiveToggleOn }">
@@ -51,36 +52,41 @@
       </section>
 
       <section class="settings-section" aria-labelledby="settings-account-heading">
-        <h2 id="settings-account-heading" class="section-caption">衣橱与登录</h2>
+        <h2 id="settings-account-heading" class="section-caption">空间与账号</h2>
         <view class="settings-card">
-          <view class="setting-row static">
-            <view class="setting-copy">
-              <text class="setting-title">当前衣橱空间</text>
-              <text class="setting-sub">local · 配置保存在本地数据库</text>
-            </view>
+          <view class="setting-row compact static">
+            <text class="setting-title">当前衣橱</text>
+            <text class="setting-value">个人衣橱</text>
           </view>
 
           <component
             v-if="session?.required"
             :is="'button'"
             type="button"
-            class="setting-row border-top"
+            class="setting-row compact border-top"
             :disabled="loggingOut"
-            @click="onLogout"
+            @click="confirmLogoutOpen = true"
           >
             <text class="setting-title danger-text">
               {{ loggingOut ? '正在退出…' : '退出登录' }}
             </text>
           </component>
-          <view v-else-if="session && !session.required" class="setting-row border-top static">
-            <view class="setting-copy">
-              <text class="setting-title muted-title">本地免口令模式</text>
-              <text class="setting-sub">当前未启用口令登录，无需退出账号</text>
-            </view>
+          <view v-else-if="session && !session.required" class="setting-row compact border-top static">
+            <text class="setting-title">访问保护</text>
+            <text class="setting-value">本地免口令</text>
           </view>
         </view>
       </section>
     </template>
+
+    <CatalogPopup
+      v-model:open="confirmLogoutOpen"
+      title="退出登录？"
+      confirm-label="退出登录"
+      message="退出后需要重新输入访问口令进入衣橱。"
+      :busy="loggingOut"
+      @confirm="onLogout"
+    />
   </view>
 </template>
 
@@ -88,6 +94,7 @@
 import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import CatalogPageHeader from '@/components/CatalogPageHeader.vue'
+import CatalogPopup from '@/components/CatalogPopup.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { getSession, logout, type AuthSession } from '@/api/auth'
 import { ApiError, isUnauthorizedError } from '@/api/http'
@@ -99,6 +106,7 @@ const session = ref<AuthSession | null>(null)
 const loadFailed = ref(false)
 const saving = ref(false)
 const loggingOut = ref(false)
+const confirmLogoutOpen = ref(false)
 
 const providerDisplayName = computed(() => {
   if (!settings.value?.aiEnabled) return null
@@ -122,14 +130,14 @@ const effectiveToggleOn = computed(() =>
 const toggleSubtitle = computed(() => {
   if (!settings.value) return ''
   if (!settings.value.aiEnabled) {
-    return '请先在宿主机 .env 配置 WEARLY_AI_API_KEY 后开启'
+    return '接入 AI 服务后即可开启'
   }
   if (!settings.value.cutoutEnabled) {
-    return '当前未配置本地抠图服务，已锁定默认使用 AI 棚拍图'
+    return '当前仅使用 AI 棚拍，已保持默认开启'
   }
   return settings.value.aiStudioDefault
-    ? '开启：选图后直接生成 AI 棚拍图，跳过本地抠图'
-    : '关闭：选图先免费本地抠图，可按需手动转为棚拍图'
+    ? '选图后直接生成影棚单品图，会消耗 AI 额度'
+    : '优先使用免费本地抠图，可按需手动转为棚拍'
 })
 
 async function load() {
@@ -159,11 +167,11 @@ function goBack() {
 async function onToggleStudioDefault() {
   if (!settings.value || saving.value) return
   if (!settings.value.aiEnabled) {
-    uni.showToast({ title: '请先在服务端配置 AI Key', icon: 'none' })
+    uni.showToast({ title: '请先在服务端接入 AI 服务', icon: 'none' })
     return
   }
   if (!settings.value.cutoutEnabled) {
-    uni.showToast({ title: '未配置本地抠图服务，无法关闭', icon: 'none' })
+    uni.showToast({ title: '未启用本地抠图，无法关闭', icon: 'none' })
     return
   }
 
@@ -174,9 +182,9 @@ async function onToggleStudioDefault() {
   } catch (error) {
     if (isUnauthorizedError(error)) return
     if (error instanceof ApiError && error.code === 'cutout_unavailable') {
-      uni.showToast({ title: '未配置本地抠图服务，无法关闭', icon: 'none' })
+      uni.showToast({ title: '未启用本地抠图，无法关闭', icon: 'none' })
     } else if (error instanceof ApiError && error.code === 'ai_unavailable') {
-      uni.showToast({ title: 'AI 服务当前不可用', icon: 'none' })
+      uni.showToast({ title: 'AI 服务暂不可用', icon: 'none' })
     } else {
       uni.showToast({ title: '保存失败，请重试', icon: 'none' })
     }
@@ -191,6 +199,7 @@ async function onLogout() {
   loggingOut.value = true
   try {
     await logout()
+    confirmLogoutOpen.value = false
     uni.reLaunch({ url: '/pages/login/index' })
   } catch (error) {
     if (!isUnauthorizedError(error)) {
@@ -236,7 +245,7 @@ async function onLogout() {
   justify-content: space-between;
   gap: 14px;
   width: 100%;
-  min-height: 58px;
+  min-height: 62px;
   padding: 14px 16px;
   border: 0;
   background: transparent;
@@ -244,6 +253,10 @@ async function onLogout() {
   cursor: pointer;
   transition: background-color 0.15s ease, opacity 0.15s ease;
   -webkit-tap-highlight-color: transparent;
+}
+
+.setting-row.compact {
+  min-height: 54px;
 }
 
 .setting-row:active:not(.static):not(.disabled):not(:disabled) {
@@ -275,30 +288,48 @@ async function onLogout() {
   font-weight: 500;
 }
 
-.muted-title {
-  color: var(--ink-2);
-}
-
 .setting-sub {
   color: var(--ink-2);
   font-size: var(--fs-label);
   line-height: 1.45;
 }
 
+.setting-value {
+  color: var(--ink-2);
+  font-size: var(--fs-action);
+  white-space: nowrap;
+}
+
 .status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex: 0 0 auto;
   padding: 5px 11px;
+  border: 1px solid var(--line);
   border-radius: var(--r-pill);
-  background: var(--canvas);
+  background: var(--bg);
   color: var(--ink-3);
   font-size: var(--fs-label);
   font-weight: 500;
   white-space: nowrap;
 }
 
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
+
 .status-pill.ready {
-  background: var(--brand);
-  color: var(--on-brand);
+  border-color: var(--line-strong);
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.status-pill.ready .status-dot {
+  background: #2E7D5B;
 }
 
 .switch-track {

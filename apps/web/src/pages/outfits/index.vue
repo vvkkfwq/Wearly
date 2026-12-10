@@ -1,9 +1,9 @@
 <template>
   <view class="catalog-page">
     <header class="catalog-header">
-      <view>
-        <text class="catalog-wordmark">Wearly</text>
-        <h1 class="catalog-heading">搭配</h1>
+      <view class="catalog-brand">
+        <h1 class="catalog-heading">Wearly</h1>
+        <text class="catalog-sub">{{ todayLabel }}</text>
       </view>
       <component :is="'button'" type="button" class="settings-icon-btn" aria-label="设置" @click="openSettings">
         <image class="settings-icon" src="/static/settings.svg" mode="aspectFit" aria-hidden="true" />
@@ -100,10 +100,7 @@
       </view>
     </template>
 
-    <component :is="'button'" type="button" class="catalog-action catalog-fab" @click="goCreate">
-      <image class="action-icon" src="/static/plus.svg" mode="aspectFit" aria-hidden="true" />
-      新建搭配
-    </component>
+    <TabCenterAction v-show="!tagPopupOpen" label="新建搭配" @click="goCreate" />
 
     <TagFilterPopup
       v-model:open="tagPopupOpen"
@@ -127,12 +124,14 @@ import ActiveTagStrip from '@/components/ActiveTagStrip.vue'
 import OutfitCard from '@/components/OutfitCard.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonCards from '@/components/SkeletonCards.vue'
+import TabCenterAction from '@/components/TabCenterAction.vue'
 import TagFilterButton from '@/components/TagFilterButton.vue'
 import TagFilterPopup from '@/components/TagFilterPopup.vue'
 import { isUnauthorizedError } from '@/api/http'
 import { listItems } from '@/api/items'
 import { listOutfits, updateOutfit } from '@/api/outfits'
 import { listTags } from '@/api/tags'
+import { formatEditorialDate } from '@/domain/dateLabel'
 import { orderedOutfits, resetOrder } from '@/domain/outfitOrder'
 import { matchesAllTags } from '@/domain/tags'
 import type { Item, Outfit, Tag } from '@/domain/types'
@@ -151,6 +150,7 @@ const spinning = ref(false)
 const pendingFavorites = new Set<string>()
 
 async function load() {
+  todayLabel.value = formatEditorialDate()
   loadFailed.value = false
   void refreshTags()
   try {
@@ -243,6 +243,7 @@ async function toggleFavorite(outfit: Outfit) {
 const favoriteCount = computed(() =>
   (outfits.value ?? []).filter((outfit) => outfit.favorite).length
 )
+const todayLabel = ref(formatEditorialDate())
 
 const rows = computed(() =>
   (outfits.value ?? []).map((outfit) => ({
@@ -366,6 +367,6 @@ function goCreate() {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px 12px;
-  padding: 4px 0 calc(80px + env(safe-area-inset-bottom, 0px));
+  padding: 4px 0 var(--sp-8);
 }
 </style>

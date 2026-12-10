@@ -1,9 +1,9 @@
 <template>
   <view class="catalog-page">
     <header class="catalog-header">
-      <view>
-        <text class="catalog-wordmark">Wearly</text>
-        <h1 class="catalog-heading">衣橱</h1>
+      <view class="catalog-brand">
+        <h1 class="catalog-heading">Wearly</h1>
+        <text class="catalog-sub">{{ todayLabel }}</text>
       </view>
       <component :is="'button'" type="button" class="settings-icon-btn" aria-label="设置" @click="openSettings">
         <image class="settings-icon" src="/static/settings.svg" mode="aspectFit" aria-hidden="true" />
@@ -96,10 +96,7 @@
       />
     </template>
 
-    <component :is="'button'" type="button" class="catalog-action catalog-fab" @click="onAdd">
-      <image class="action-icon" src="/static/plus.svg" mode="aspectFit" aria-hidden="true" />
-      录入单品
-    </component>
+    <TabCenterAction v-show="!tagPopupOpen" label="录入单品" @click="onAdd" />
 
     <TagFilterPopup
       v-model:open="tagPopupOpen"
@@ -124,12 +121,14 @@ import CategoryTabs, { type CategoryFilter } from '@/components/CategoryTabs.vue
 import ItemGrid from '@/components/ItemGrid.vue'
 import SkeletonGrid from '@/components/SkeletonGrid.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import TabCenterAction from '@/components/TabCenterAction.vue'
 import TagFilterButton from '@/components/TagFilterButton.vue'
 import TagFilterPopup from '@/components/TagFilterPopup.vue'
 import { isUnauthorizedError } from '@/api/http'
 import { listItems } from '@/api/items'
 import { listTags } from '@/api/tags'
 import { CATEGORIES, categoryLabel } from '@/domain/categories'
+import { formatEditorialDate } from '@/domain/dateLabel'
 import { pickGarmentPhoto } from '@/domain/pickGarmentPhoto'
 import { matchesAllTags } from '@/domain/tags'
 import { useCutoutPolling } from '@/domain/useCutoutPolling'
@@ -166,6 +165,7 @@ const visibleItems = computed(() => {
 const activeFilterLabel = computed(() =>
   filter.value === 'all' ? '全部单品' : categoryLabel(filter.value)
 )
+const todayLabel = ref(formatEditorialDate())
 
 function countMatchingItems(draftIds: string[]) {
   const all = items.value ?? []
@@ -207,6 +207,7 @@ function onTagDeleted(tagId: string) {
 }
 
 async function load() {
+  todayLabel.value = formatEditorialDate()
   loadFailed.value = false
   void refreshTags()
   try {
@@ -271,9 +272,13 @@ function onAdd() {
 }
 
 .meta-count {
+  min-width: 0;
   color: var(--ink-3);
   font-size: var(--fs-label);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .density-toggle {
@@ -313,6 +318,6 @@ function onAdd() {
 }
 
 .body {
-  padding: 2px 0 calc(80px + env(safe-area-inset-bottom, 0px));
+  padding: 2px 0 var(--sp-8);
 }
 </style>

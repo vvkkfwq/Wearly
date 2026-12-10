@@ -17,10 +17,10 @@
       <template v-if="confirmLabel">
         <p class="message">{{ message }}</p>
         <div class="confirm-actions">
-          <component :is="'button'" class="catalog-action cancel" :disabled="busy" @click="dismiss">取消</component>
           <component :is="'button'" class="catalog-action danger" :disabled="busy" @click="emit('confirm')">
             {{ confirmLabel }}
           </component>
+          <component :is="'button'" class="catalog-action cancel" :disabled="busy" @click="dismiss">取消</component>
         </div>
       </template>
     </section>
