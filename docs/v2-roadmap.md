@@ -19,18 +19,18 @@
 ### 2.1 服务边界
 - 保持 `apps/web` + `apps/api` + `apps/cutout` 三容器结构，不额外引入第四个服务容器或独立外部数据库服务。
 - 云端 AI Provider 适配、异步任务编排与未来 Agent 收口在 `apps/api/src/ai/` 独立模块内，直接复用 SQLite 与本地存储；开启升级版时放开 `api` 容器出网（保持 `cutout` 仅内网）。
-- 云端模型抽离统一 Provider 适配层：首发主推 **Gemini 多模态 + 原生图像编辑**，同时预留 OpenAI / 国内模型（豆包 Seedream、Qwen-VL 等）切换能力。Stage 2 的 AI Key 与可选 Base URL 通过宿主机 `.env` 配置，暂不在网页配置与持久化明文密钥。
+- 云端模型抽离统一 Provider 适配层：首发主推 **火山方舟（Volcengine Ark：`doubao-seedream-5-5-261028` 原生透明棚拍 + `doubao-seed-2-1-lite-260915` 视觉识图）**，同时预留 Gemini / OpenAI / Qwen-VL 等模型切换能力。Stage 2 的 AI Key 与可选 Base URL 通过宿主机 `.env` 配置，暂不在网页配置与持久化明文密钥。
 
 ### 2.2 轨道 A 与轨道 B 的职责划分
 - **轨道 A（本地抠图）**：只服务**规整单品实拍**（平铺 / 挂拍），目标是发丝级边缘、高清晰度、无脏边与无色偏；**不在本地强做人像衣物分割**。
 - **轨道 B（AI 棚拍图 & 穿搭拆解）**：
   - 支持直接上传**单品实拍**或**上身穿着照**生成统一影棚质感的透明 **Studio Shot**（衣服平铺、鞋包正立展示），替代局部限制较大的本地抠图，不保留冗余的双图切换器；
-  - 透明背景管线在 Step 2A 并排实测「原生透明 PNG 直出」与「高对比度纯色影棚底 → 本地 `apps/cutout` 去底」（详见 [ADR-0001](adr/0001-dual-track-two-stage-image-pipeline.md)）；
+  - 透明背景管线已在 Step 2A 实测拍板采用「原生透明 PNG 直出 → `alpha ≥ 16` 紧裁边与 5% 留白 → `1280px` `quality=95` 透明 WebP」（绕过本地 `apps/cutout`；详见 [ADR-0001](adr/0001-dual-track-two-stage-image-pipeline.md)）；
   - **防止标签污染**：AI 自动推荐标签时必须将用户现有标签库传入 Prompt 优先复用，新建议标签仅作为未勾选胶囊呈现，需用户点击确认并在保存时才入库。
 
 ### 2.3 数据模型最小扩展与三条零成本防线
 仅在对应阶段按需引入以下轻量扩展，不给单品录入增加重表单：
-1. **`items` 单成图槽位 + 来源标记**：继续复用 1024px `original_key`（JPEG）与 640px 透明 WebP `cutout_key`（及其 `cutout_status`），仅增加 `image_source`（`'cutout' | 'studio'`）标识当前生效成图来源，不引入双图切换冗余字段。
+1. **`items` 单成图槽位 + 来源标记**：继续复用 1024px `original_key`（JPEG）与透明 WebP `cutout_key`（及其 `cutout_status`；轨道 A 为 640px `quality=92`，轨道 B **Studio Shot** 为 1280px `quality=95`），仅增加 `image_source`（`'cutout' | 'studio'`）标识当前生效成图来源，不引入双图切换冗余字段。
 2. **`items` 轻量语义画像**：增加结构化字段 `ai_profile`（记录颜色、材质、版型、季节、风格等，由视觉模型顺手提取，不在录入页强迫手填）。
 3. **衣橱设置表 `wardrobe_settings`**：按 `wardrobe_id` 持久化设置偏好（如 `ai_studio_default`，配置 AI Key 后默认开启）。
 4. **`outfits` 灵感原图（可选）**：Stage 3 按需增加 `source_photo_key`，保留用于拆解搭配的原始全身穿搭照。
@@ -52,11 +52,11 @@
 
 ### Stage 2：轨道 B-1 — 单品 AI 棚拍图与自动标注
 **两步推进思路**：
-1. **Step 2A（方案讨论与实测选型，先测后改）**：
-   - 通过 `/grill-with-docs` 对齐可用云端 API Key / 网络环境、功能打包粒度及前端交互细节；
-   - 在仓库外临时目录用真实衣物实拍样本**及 2–3 张真实上身穿着照（含单件特写与多件同框）**，并排实测两条透明棚拍图路径，输出保真度、去人物/去背景干净度、色准、耗时、单次成本及 4C4G 主机内存收益对比，拍板后再改生产代码（并按结果更新 [ADR-0001](adr/0001-dual-track-two-stage-image-pipeline.md)）：
-     - **路径 1（原生透明 PNG 直出）**：支持参数级 RGBA 透明通道的新模型（如 `gemini-nano-banana-3` / GPT Image 2.x）直出透明 PNG → 仅做紧裁边与 640px 透明 WebP 编码（若效果干净可绕过本地 IS-Net 推理峰值）；
-     - **路径 2（两阶段纯色底去底）**：LLM 生成高对比度纯色影棚底棚拍图 → 本地 `apps/cutout`（`isnet-general-use`）去底 → 640px 透明 WebP（作为无原生 Alpha 模型的兜底）。
+1. **Step 2A（方案讨论与实测选型，已实测拍板）**：
+   - 基于 6 张真实上身穿着照（展开 9 个默认抓主体 + 多件同框定向提取用例）在仓库外临时目录完成火山方舟并排对比，已拍板更新 [ADR-0001](adr/0001-dual-track-two-stage-image-pipeline.md)：
+     - **路径 1（选定 · 原生透明 PNG 直出）**：`doubao-seedream-5-5-261028`（`background: "transparent"` + 微立体收腰 Prompt v2，保留腰线/抽褶并禁脑补领标），实测 11/11 返回真 RGBA（边缘透明率 ≥ 99.99%）、耗时 ~16.5s、单次约 ¥0.30，经紧裁边与 5% 留白编码为 **`1280px` `quality=95` 透明 WebP**（均值 ~178 KiB），**彻底绕过本地 IS-Net 2.2–2.4 GiB 推理内存峰值**；
+     - **路径 2（淘汰 · 两阶段纯色底去底）**：`doubao-seedream-5-0-flash-260915` + 本地 `apps/cutout`（均耗时 ~16.0s、约 ¥0.22/张），不仅未省内存且存在投影灰边、浅色镂空/花边失真及逆光多件同框抓错主体问题；
+     - **视觉识图与标注（选定）**：`doubao-seed-2-1-lite-260915`（**必须**关闭默认思考链 `thinking: {"type": "disabled"}` + `json_schema` 严格模式），9/9 Schema 与 7 品类命中、0 思考 token、均耗时 2.92s、单次约 ¥0.004。
 2. **Step 2B（工程落地纲要）**：
    - 建立 `apps/api/src/ai/` 统一 Provider 接口与配置检测（未配 Key 时优雅退化，前端保留低权重不可用 AI 入口并提示先配置 AI Key，自动识别静默不触发）；放开 `compose.yaml` 中 `api` 出网（保持 `cutout` 仅内网）；
    - 新增 SQLite 迁移 `004`，为 `items` 扩展 `image_source`（`'cutout' | 'studio'`）与 `ai_profile`，并新增 `wardrobe_settings`（按 `wardrobe_id` 持久化 `ai_studio_default` 等配置），落实上述三条零成本扩展防线；
@@ -73,7 +73,7 @@
 ### Stage 3：轨道 B-2 — 全身穿搭照一键拆解（规划纲要）
 - 新增「从穿搭照拆解」独立入口与两步确认流：
   1. 视觉 LLM 识别全身照中的单品清单、预设品类、推荐标签（优先复用已有标签）及单品外观描述，用户勾选需要入库的单品；
-  2. 后台异步并发执行「完整原图 + 单品定向指令 → 生图模型出棚拍图（按 Step 2A 拍板管线转 640px 透明 WebP）」，支持单件失败/不满意独立重试；
+  2. 后台异步并发执行「完整原图 + 单品定向指令 → 生图模型出棚拍图（按 Step 2A 拍板管线转 1280px 透明 WebP）」，支持单件失败/不满意独立重试；
   3. 预览确认后一键批量入库，并自动创建对应 `Outfit`（可选保存 `outfits.source_photo_key`）。
 - 暂不做 AI 自动衣橱视觉去重匹配（已拥有的单品直接取消勾选，入库后可在搭配编辑页补选）。
 
