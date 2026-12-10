@@ -23,14 +23,14 @@
           <text class="guided-title">
             {{ item.imageSource === 'studio' ? '当前展示 AI 棚拍图' : '当前展示本地实拍抠图' }}
           </text>
-          <text class="guided-sub">
-            {{
-              !settings.aiEnabled
-                ? '请先在服务端配置 AI Key 以生成棚拍图'
-                : activeMode === 'studio'
-                  ? `正在按「${categoryLabel(item.category)}」生成棚拍图，可随时取消`
-                  : `将按当前品类「${categoryLabel(item.category)}」生成，失败不丢旧图`
-            }}
+          <text v-if="!settings.aiEnabled" class="guided-sub">
+            请先在服务端配置 AI Key 以生成棚拍图
+          </text>
+          <text v-else-if="activeMode === 'studio'" class="guided-sub">
+            正在按「{{ categoryLabel(item.category) }}」生成棚拍图，可随时取消
+          </text>
+          <text v-else-if="item.imageSource !== 'studio'" class="guided-sub">
+            将按「{{ categoryLabel(item.category) }}」生成（会消耗 AI 额度）
           </text>
         </view>
         <component
@@ -128,20 +128,6 @@
             <span v-else class="tag-placeholder">无标签</span>
           </span>
         </view>
-
-        <component
-          v-if="item.canRetryCutout"
-          :is="'button'"
-          type="button"
-          class="info-row retry-row"
-          :disabled="isBusy"
-          @click="retryCutout"
-        >
-          <span class="info-label">本地去背景</span>
-          <span class="info-value muted-action">
-            {{ activeMode === 'localRetry' || item.cutoutStatus === 'pending' ? '正在去背景…' : '改用本地重新去背景' }}
-          </span>
-        </component>
       </view>
 
       <section class="linked-section" aria-labelledby="linked-outfits-heading">
@@ -167,11 +153,11 @@
 
     <CatalogPopup
       v-model:open="popupOpen"
-      :title="panel === 'archive' ? '移出衣橱？' : panel === 'category' ? '选择品类' : '单品操作'"
-      :confirm-label="panel === 'archive' ? '移出衣橱' : undefined"
-      :message="archiveMessage"
-      :busy="archiving"
-      @confirm="archive"
+      :title="popupTitle"
+      :confirm-label="popupConfirmLabel"
+      :message="popupMessage"
+      :busy="archiving || activeMode === 'localRetry'"
+      @confirm="onPopupConfirm"
     >
       <div v-if="panel === 'category'" class="popup-choices categories">
         <component
@@ -187,6 +173,15 @@
       <div v-else-if="panel === 'menu'" class="popup-choices">
         <component :is="'button'" type="button" class="popup-choice" @click="panel = 'category'">修改品类</component>
         <component :is="'button'" type="button" class="popup-choice" @click="openTagPickerFromMenu">编辑标签</component>
+        <component
+          v-if="item?.canRetryCutout"
+          :is="'button'"
+          type="button"
+          class="popup-choice"
+          @click="panel = 'retryCutout'"
+        >
+          {{ item.imageSource === 'studio' ? '改用本地重新去背景' : '重新本地去背景' }}
+        </component>
         <component :is="'button'" type="button" class="popup-choice destructive" @click="panel = 'archive'">移出衣橱</component>
       </div>
     </CatalogPopup>
@@ -196,6 +191,7 @@
       title="单品标签"
       :tags="tags"
       :model-value="item?.tagIds ?? []"
+      :auto-close="false"
       :busy="savingTags"
       :load-failed="tagsFailed"
       @update:model-value="saveItemTags"
@@ -249,7 +245,7 @@ let activeAbort: AbortController | undefined
 const usedIn = ref<Outfit[]>([])
 const itemsById = ref(new Map<string, Item>())
 const popupOpen = ref(false)
-const panel = ref<'menu' | 'category' | 'archive'>('category')
+const panel = ref<'menu' | 'category' | 'regenerateStudio' | 'retryCutout' | 'archive'>('category')
 const archiving = ref(false)
 
 const isBusy = computed(() =>
@@ -280,6 +276,38 @@ const archiveMessage = computed(() => usedIn.value.length
   ? `这件衣服用在 ${usedIn.value.length} 套搭配里，移出后仍会显示在那些搭配中。`
   : '这件单品将从衣橱和新建搭配的列表中移除。'
 )
+
+const retryCutoutMessage = computed(() => item.value?.imageSource === 'studio'
+  ? '将用本地实拍抠图覆盖当前的 AI 棚拍图。若原图是上身穿着照，本地抠图可能无法单独提取衣物，需重新生成棚拍图。'
+  : '将基于原图重新执行本地去背景，并覆盖当前成图。'
+)
+
+const regenerateStudioMessage = computed(() => item.value
+  ? `将按当前品类「${categoryLabel(item.value.category)}」重新生成 AI 棚拍图并覆盖当前成图，会消耗 AI 额度（失败仍保留旧图）。`
+  : ''
+)
+
+const popupTitle = computed(() => {
+  if (panel.value === 'archive') return '移出衣橱？'
+  if (panel.value === 'regenerateStudio') return '重生成棚拍图？'
+  if (panel.value === 'retryCutout') return item.value?.imageSource === 'studio' ? '改用本地抠图？' : '重新去背景？'
+  if (panel.value === 'category') return '选择品类'
+  return '单品操作'
+})
+
+const popupConfirmLabel = computed(() => {
+  if (panel.value === 'archive') return '移出衣橱'
+  if (panel.value === 'regenerateStudio') return '重生成棚拍'
+  if (panel.value === 'retryCutout') return item.value?.imageSource === 'studio' ? '改用本地抠图' : '重新去背景'
+  return undefined
+})
+
+const popupMessage = computed(() => {
+  if (panel.value === 'archive') return archiveMessage.value
+  if (panel.value === 'regenerateStudio') return regenerateStudioMessage.value
+  if (panel.value === 'retryCutout') return retryCutoutMessage.value
+  return undefined
+})
 
 function mergeItemMedia(fresh: Item) {
   if (!item.value || item.value.id !== fresh.id) return
@@ -423,6 +451,7 @@ async function saveItemTags(nextTagIds: string[]) {
     if (item.value?.id === updated.id) {
       item.value = { ...item.value, tagIds: updated.tagIds }
     }
+    tagPickerOpen.value = false
   } catch {
     if (item.value?.id === itemId) {
       item.value = { ...item.value, tagIds: previousTagIds }
@@ -507,12 +536,8 @@ function cancelActiveWork(notice: string) {
   cancelNotice.value = notice
 }
 
-function onGenerateStudio() {
+function startGenerateStudio() {
   if (!item.value || isBusy.value) return
-  if (!settings.value.aiEnabled) {
-    uni.showToast({ title: '请先在服务端配置 AI Key', icon: 'none' })
-    return
-  }
   const itemId = item.value.id
   void runAbortableWork(
     'studio',
@@ -520,6 +545,20 @@ function onGenerateStudio() {
     (signal) => generateItemStudio(itemId, signal),
     () => { studioError.value = true },
   )
+}
+
+function onGenerateStudio() {
+  if (!item.value || isBusy.value) return
+  if (!settings.value.aiEnabled) {
+    uni.showToast({ title: '请先在服务端配置 AI Key', icon: 'none' })
+    return
+  }
+  if (item.value.imageSource === 'studio') {
+    panel.value = 'regenerateStudio'
+    popupOpen.value = true
+    return
+  }
+  startGenerateStudio()
 }
 
 function changePhoto() {
@@ -560,6 +599,22 @@ async function retryCutout() {
   } finally {
     await waitForMinimumCutoutProgress(startedAt)
     if (activeMode.value === 'localRetry') activeMode.value = 'idle'
+  }
+}
+
+function onPopupConfirm() {
+  if (panel.value === 'archive') {
+    void archive()
+    return
+  }
+  if (panel.value === 'regenerateStudio') {
+    popupOpen.value = false
+    startGenerateStudio()
+    return
+  }
+  if (panel.value === 'retryCutout') {
+    popupOpen.value = false
+    void retryCutout()
   }
 }
 
@@ -835,10 +890,6 @@ async function archive() {
   line-height: 26px;
 }
 
-.retry-row {
-  border-top: 1px solid var(--line);
-}
-
 .info-row:disabled {
   opacity: 0.5;
   cursor: default;
@@ -855,11 +906,6 @@ async function archive() {
   gap: 8px;
   color: var(--ink-2);
   font-size: var(--fs-action);
-}
-
-.info-value.muted-action {
-  color: var(--ink-3);
-  font-size: var(--fs-label);
 }
 
 .info-value::after {

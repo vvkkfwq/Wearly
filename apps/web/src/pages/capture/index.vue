@@ -42,7 +42,7 @@
         </component>
       </view>
 
-      <!-- 方案 C：画布下方定向操作条（位于 CutoutProgress 遮罩之外，随时可交互或取消） -->
+      <!-- 方案 C：画布下方定向操作条 -->
       <view class="guided-strip">
         <view class="guided-copy">
           <text class="guided-title">{{ stripTitle }}</text>
@@ -145,28 +145,32 @@
         </view>
       </view>
 
-      <!-- 方案 C：暖灰 AI 识图建议横幅（仅建议、不自动改动已选品类与标签） -->
+      <!-- 方案 C：暖灰 AI 识图建议横幅（采纳后收起为紧凑的 ✓ 已采纳状态） -->
       <view
         v-if="settings.aiEnabled && (recognizeState === 'running' || hasAiSuggestions)"
         class="ai-brief"
+        :class="{ adopted: isAiAdopted }"
       >
-        <view class="brief-copy">
-          <text class="brief-eyebrow">AI 识图建议</text>
-          <text v-if="recognizeState === 'running'" class="brief-text">
-            正在分析单品品类与标签…
-          </text>
-          <text v-else class="brief-text">{{ aiBriefSummary }}</text>
-        </view>
-        <component
-          v-if="recognizeState === 'done' && canOneTapAdopt"
-          :is="'button'"
-          type="button"
-          class="adopt-btn"
-          :disabled="saving"
-          @click="adoptSuggestions"
-        >
-          一键采纳
-        </component>
+        <text v-if="isAiAdopted" class="brief-adopted">✓ 已采纳 AI 识图建议</text>
+        <template v-else>
+          <view class="brief-copy">
+            <text class="brief-eyebrow">AI 识图建议</text>
+            <text v-if="recognizeState === 'running'" class="brief-text">
+              正在分析单品品类与标签…
+            </text>
+            <text v-else class="brief-text">{{ aiBriefSummary }}</text>
+          </view>
+          <component
+            v-if="recognizeState === 'done' && canOneTapAdopt"
+            :is="'button'"
+            type="button"
+            class="adopt-btn"
+            :disabled="saving"
+            @click="adoptSuggestions"
+          >
+            一键采纳
+          </component>
+        </template>
       </view>
 
       <section class="cat-section" aria-labelledby="capture-categories">
@@ -195,7 +199,7 @@
         </view>
 
         <view v-if="suggestedNewTags.length" class="suggested-new-row">
-          <text class="suggested-new-label">AI 建议新标签（勾选后随单品保存时创建）</text>
+          <text class="suggested-new-label">AI 建议新标签（点选后随单品创建）</text>
           <view class="suggested-pills">
             <component
               v-for="name in suggestedNewTags"
@@ -216,8 +220,6 @@
         <TagPicker
           v-model="selectedTagIds"
           :tags="tags"
-          :recommended-ids="liveMatchedTagIds"
-          recommended-label="AI 推荐已有标签"
           :max-tags="existingTagMaxCount"
           :busy="saving"
           :load-failed="tagsFailed"
@@ -249,6 +251,14 @@
         </component>
       </view>
     </template>
+
+    <CatalogPopup
+      v-model:open="confirmRegenOpen"
+      title="重生成棚拍图？"
+      confirm-label="重生成棚拍"
+      :message="regenConfirmMessage"
+      @confirm="confirmRegenerateStudio"
+    />
   </view>
 </template>
 
@@ -256,6 +266,7 @@
 import { computed, getCurrentInstance, ref, shallowRef } from 'vue'
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import CatalogPageHeader from '@/components/CatalogPageHeader.vue'
+import CatalogPopup from '@/components/CatalogPopup.vue'
 import CutoutProgress from '@/components/CutoutProgress.vue'
 import TagPicker from '@/components/TagPicker.vue'
 import { previewStudioShot, recognizeItem } from '@/api/ai'
@@ -307,6 +318,7 @@ let tagsVersion = 0
 const creatingTag = ref(false)
 const selectedTagIds = ref<string[]>([])
 const saving = ref(false)
+const confirmRegenOpen = ref(false)
 
 const recognizeState = ref<'idle' | 'running' | 'done'>('idle')
 const aiSuggestedCategory = ref<Category | null>(null)
@@ -338,6 +350,7 @@ onUnload(() => {
 })
 
 const isProcessing = computed(() => preview.value.state === 'processing')
+const isReadyStudio = computed(() => preview.value.state === 'ready' && preview.value.source === 'studio')
 const canSave = computed(() => canSavePreview(preview.value, saving.value, creatingTag.value))
 
 const progressLabel = computed(() =>
@@ -357,6 +370,12 @@ const hasAiSuggestions = computed(() =>
 const canOneTapAdopt = computed(() =>
   Boolean(aiSuggestedCategory.value || liveMatchedTagIds.value.length),
 )
+const isAiAdopted = computed(() => {
+  if (recognizeState.value !== 'done' || !canOneTapAdopt.value) return false
+  const categoryMatched = !aiSuggestedCategory.value || picked.value === aiSuggestedCategory.value
+  const tagsMatched = liveMatchedTagIds.value.every((id) => selectedTagIds.value.includes(id))
+  return categoryMatched && tagsMatched
+})
 
 const aiBriefSummary = computed(() => {
   const parts: string[] = []
@@ -375,6 +394,12 @@ const aiBriefSummary = computed(() => {
   return parts.join(' · ')
 })
 
+const regenConfirmMessage = computed(() =>
+  picked.value
+    ? `将按所选品类「${categoryLabel(picked.value)}」重新生成 AI 棚拍图并替换当前预览，会消耗 AI 额度。`
+    : '将重新生成 AI 棚拍图并替换当前预览，会消耗 AI 额度。',
+)
+
 const tagSelectionHint = computed(() => {
   const existingCount = selectedTagIds.value.length
   const newCount = checkedNewTagNames.value.length
@@ -390,9 +415,7 @@ const stripTitle = computed(() => {
   if (!settings.value.aiEnabled) return 'AI 棚拍图'
   if (preview.value.state === 'idle') return '已取消当前生成'
   if (preview.value.state === 'expired') return '棚拍预览已过期'
-  if (preview.value.state === 'ready' && preview.value.source === 'studio') {
-    return '上身照或同框提取有偏差？'
-  }
+  if (isReadyStudio.value) return '上身照或同框提取有偏差？'
   return '一键转为 AI 棚拍图'
 })
 
@@ -408,16 +431,16 @@ const stripSubtitle = computed(() => {
   if (!settings.value.aiEnabled) return '当前使用免费本地实拍抠图 · 需服务端配置 AI Key'
   if (preview.value.state === 'idle') {
     return settings.value.cutoutEnabled
-      ? '可重新生成棚拍图，或改用免费本地抠图'
-      : '请重新生成 AI 棚拍图后再保存'
+      ? '可重新生成棚拍图（会消耗 AI 额度），或改用免费本地抠图'
+      : '请重新生成 AI 棚拍图后再保存（会消耗 AI 额度）'
   }
   if (preview.value.state === 'expired') {
-    return '请重新生成棚拍图后再保存'
+    return '请重新生成棚拍图后再保存（会消耗 AI 额度）'
   }
   if (picked.value) {
-    return `将按所选品类「${categoryLabel(picked.value)}」定向提取生成`
+    return `将按所选品类「${categoryLabel(picked.value)}」定向提取（会消耗 AI 额度）`
   }
-  return '默认提取主体衣物；先选品类可定向提取'
+  return '默认提取主体衣物，先选品类可定向提取（会消耗 AI 额度）'
 })
 
 const studioBtnLabel = computed(() => {
@@ -628,6 +651,16 @@ function onStudioAction() {
     uni.showToast({ title: '请先在服务端配置 AI Key', icon: 'none' })
     return
   }
+  if (isReadyStudio.value) {
+    confirmRegenOpen.value = true
+    return
+  }
+  void runPreview('studio', shot.value, picked.value ?? undefined)
+}
+
+function confirmRegenerateStudio() {
+  confirmRegenOpen.value = false
+  if (saving.value || !shot.value) return
   void runPreview('studio', shot.value, picked.value ?? undefined)
 }
 
@@ -955,6 +988,17 @@ async function save(next: 'again' | 'done') {
   background: var(--canvas);
 }
 
+.ai-brief.adopted {
+  padding: 10px 14px;
+  border-color: var(--line);
+}
+
+.brief-adopted {
+  color: var(--ink-2);
+  font-size: var(--fs-label);
+  font-weight: 500;
+}
+
 .brief-copy {
   display: flex;
   flex-direction: column;
@@ -995,14 +1039,14 @@ async function save(next: 'again' | 'done') {
 
 .cat-section,
 .tag-section {
-  margin-top: 20px;
+  margin-top: 18px;
 }
 
 .cat-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .cat-head h2 {
@@ -1019,17 +1063,17 @@ async function save(next: 'again' | 'done') {
 .cats {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
 }
 
 .cat {
-  min-height: 42px;
-  padding: 0 20px;
+  min-height: 36px;
+  padding: 0 14px;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-pill);
   background: var(--surface);
   color: var(--ink);
-  font: 500 var(--fs-action)/1 var(--font-display);
+  font: 500 var(--fs-label)/1 var(--font-display);
   cursor: pointer;
   transition: transform 0.16s var(--ease-out), background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
   -webkit-tap-highlight-color: transparent;
@@ -1051,14 +1095,10 @@ async function save(next: 'again' | 'done') {
   flex-direction: column;
   gap: 8px;
   margin-bottom: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--canvas);
 }
 
 .suggested-new-label {
-  color: var(--ink-2);
+  color: var(--ink-3);
   font-size: var(--fs-label);
 }
 
