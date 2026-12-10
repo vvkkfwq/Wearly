@@ -132,6 +132,7 @@
       :tags="tags"
       :model-value="outfit?.tagIds ?? []"
       :recommended-ids="recommendedTagIds"
+      :auto-close="false"
       :busy="savingTags"
       :load-failed="tagsFailed"
       @update:model-value="saveOutfitTags"
@@ -273,6 +274,7 @@ async function saveOutfitTags(nextTagIds: string[]) {
     if (outfit.value?.id === updated.id) {
       outfit.value = { ...outfit.value, tagIds: updated.tagIds }
     }
+    tagPickerOpen.value = false
   } catch {
     if (outfit.value?.id === outfitId) {
       outfit.value = { ...outfit.value, tagIds: previousTagIds }
@@ -356,6 +358,7 @@ async function removeOutfit() {
 }
 
 .stage {
+  width: 100%;
   aspect-ratio: 4 / 5;
   max-height: 54svh;
   margin-top: 6px;

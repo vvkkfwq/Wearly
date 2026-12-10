@@ -170,6 +170,7 @@
       :tags="tags"
       v-model="outfitTagIds"
       :recommended-ids="recommendedTagIds"
+      confirm-label="确定"
       :busy="saving"
       :load-failed="tagsFailed"
       @tag-created="onTagCreated"
