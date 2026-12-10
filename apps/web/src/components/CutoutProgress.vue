@@ -4,10 +4,16 @@
     <div class="scan-line" aria-hidden="true" />
     <span class="badge" role="status">
       <span class="dot" aria-hidden="true" />
-      AI 正在去背景
+      {{ label }}
     </span>
   </div>
 </template>
+
+<script setup lang="ts">
+withDefaults(defineProps<{ label?: string }>(), {
+  label: '正在本地去背景…',
+})
+</script>
 
 <style lang="scss" scoped>
 .cutout-progress {

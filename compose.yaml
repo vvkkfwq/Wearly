@@ -34,13 +34,18 @@ services:
       WEARLY_CUTOUT_URL: http://cutout:7000/cutout
       WEARLY_PASSCODE: ${WEARLY_PASSCODE:-}
       WEARLY_PASSCODE_HASH: ${WEARLY_PASSCODE_HASH:-}
+      WEARLY_AI_API_KEY: ${WEARLY_AI_API_KEY:-}
+      WEARLY_AI_PROVIDER: ${WEARLY_AI_PROVIDER:-}
+      WEARLY_AI_BASE_URL: ${WEARLY_AI_BASE_URL:-}
+      WEARLY_AI_IMAGE_MODEL: ${WEARLY_AI_IMAGE_MODEL:-}
+      WEARLY_AI_VISION_MODEL: ${WEARLY_AI_VISION_MODEL:-}
     volumes:
       - type: bind
         source: ${WEARLY_STATE_DIR:-/srv/wearly}
         target: /var/lib/wearly
         bind:
           create_host_path: false
-    networks: [private]
+    networks: [edge, private]
     healthcheck:
       test: ['CMD', 'node', '-e', 'fetch("http://127.0.0.1:3000/health").then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))']
       interval: 10s

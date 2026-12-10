@@ -23,15 +23,15 @@
 
 ### 2.2 轨道 A 与轨道 B 的职责划分
 - **轨道 A（本地抠图）**：只服务**单品实拍**（平铺 / 挂拍），目标是发丝级边缘、高清晰度、无脏边与无色偏；**不在本地强做人像衣物分割**。
-- **轨道 B（AI 平铺图 & 穿搭拆解）**：
-  - 接受生成式平铺图 90%+ 视觉保真换取统一影棚级平铺质感，用户对细节极敏感时可随时切回轨道 A 实拍抠图；
-  - 透明背景统一采用两阶段管线：**LLM 生成高对比度纯色影棚底平铺图 → 复用轨道 A 本地抠图服务去底 → 标准透明 WebP**，不依赖生图 API 的原生 Alpha 通道；
-  - AI 自动推荐标签时必须将用户现有标签库传入 Prompt 优先复用，新建议标签仅作为未勾选胶囊呈现，需用户点击确认后才入库，防止标签污染。
+- **轨道 B（AI 棚拍图 & 穿搭拆解）**：
+  - 接受生成式棚拍图 90%+ 视觉保真换取统一影棚级平铺质感，用户对规整实拍细节极敏感时可随时在详情页低权重回退本地重新去背景；
+  - Stage 2B 起采用**原生透明 PNG 直出 + `sharp` 精准 Alpha 裁剪/留白/1280px WebP 编码**（默认接入火山方舟 `doubao-seedream-5-5-261028` 与 `doubao-seed-2-1-lite-260915`，保留轻量 2 方法 `AiProvider` 接口），录入时开启默认棚拍可直接绕过本地 CPU 抠图以省下 IS-Net 推理内存；
+  - AI 自动推荐标签时必须将用户现有标签库（前 100 高频标签）传入 Prompt 优先复用，新建议标签仅作为未勾选虚线胶囊呈现，需用户点击确认并随单品保存时原子入库，防止标签污染。
 
 ### 2.3 数据模型最小扩展边界
 仅在对应阶段按需引入以下轻量扩展，不给单品录入增加重表单：
-1. **`items` 图像双轨**：持久化保存 1024px `original_key`（JPEG），保留 `cutout_key`（本地抠图），后续增加可选 `flatlay_key`（AI 平铺图）与展示变体切换状态（`cutout` / `flatlay`）。
-2. **`items` 轻量语义画像**：后续增加单个结构化字段 `ai_profile`（记录颜色、材质、版型、季节、风格等，由视觉模型顺手提取，不在录入页强迫手填）。
+1. **`items` 单槽位来源标识**：持久化保存 1024px `original_key`（JPEG），复用单个生效透明 WebP 槽位 `cutout_key`（本地抠图 640px 或 AI 棚拍图 1280px），仅新增 `image_source`（`'cutout' | 'studio'`）标识成图来源，并在 `wardrobe_settings` 按 `wardrobe_id` 持久化设置偏好。
+2. **`items` 轻量语义画像**：新增单个结构化字段 `ai_profile`（记录颜色、材质、版型、季节、风格与概述，由视觉模型静默提取并仅存服务端，不在前端展示或强迫手填）。
 3. **`outfits` 灵感原图（可选）**：后续增加可选 `source_photo_key`，保留用于拆解搭配的原始全身穿搭照。
 
 ---
@@ -41,7 +41,7 @@
 | 阶段 | 名称 | 状态 | 核心目标 |
 | --- | --- | --- | --- |
 | **Stage 1** | 轨道 A 抠图升级 + 原图留存 | `Done (待 Linux 容器实机复验)` | 已落地 `isnet-general-use`、边缘去溢色/孤岛清理、640px 透明 WebP 与 1024px 原图 JPEG 留存 |
-| **Stage 2** | 轨道 B-1：单品 AI 平铺图 | `Pending` | `apps/api/src/ai/` Provider 层、单品录入一键升级平铺图、`cutout/flatlay` 双轨切换、自动品类/标签与 `ai_profile` |
+| **Stage 2** | 轨道 B-1：单品 AI 棚拍图、自动识图与衣橱设置 | `Done (待 Linux 容器实机复验)` | 已落地迁移 `004`、`apps/api/src/ai/`（火山方舟原生透明棚拍 + `sharp` 1280px WebP 后处理 + 并发/取消保护）、独立设置页与方案 C 录入/详情闭环 |
 | **Stage 3** | 轨道 B-2：全身穿搭照一键拆解 | `Pending` | 独立「从穿搭照拆解」入口、两步确认流（识别勾选 → 全图+定向指令并发生成+单件重试 → 批量入库并自动成套） |
 | **Stage 4** | 轨道 B-3：结构化穿搭 Agent | `Pending` | 基于真实衣橱与 `ai_profile` 的场景/天气/单品延展搭配推荐（直接渲染 `OutfitPuzzle` 并支持一键保存）与衣橱整理 |
 
@@ -75,11 +75,11 @@
 
 ---
 
-### Stage 2：轨道 B-1 — 单品 AI 平铺图与自动标注（规划纲要）
-- 在 `apps/api/src/ai/` 建立统一 Provider 接口（Gemini 首发 + 兼容扩展）与配置检测（未配 Key 时前端隐藏 AI 入口）。
-- 放开 `compose.yaml` 中 `api` 的出网权限（保持 `cutout` 仅内网）。
-- 数据模型新增 `items.flatlay_key`、`items.display_variant`、`items.ai_profile`。
-- 单品录入保持选图即跑免费本地抠图，预览区提供「AI 转为平铺图」升级按钮（及可选批量偏好开关）与「自动识别品类/标签（优先复用已有标签，新标签待选确认）」；已有带原图的单品在详情页也可一键生成平铺图并在 `cutout / flatlay` 间切换。
+### Stage 2：轨道 B-1 — 单品 AI 棚拍图、自动识图标注与衣橱设置（已完成，待目标 Linux 容器实机复验）
+- 在 `apps/api/src/ai/` 建立轻量 2 方法 `AiProvider` 接口（默认接入火山方舟原生透明棚拍 `doubao-seedream-5-5-261028` 与视觉识图 `doubao-seed-2-1-lite-260915`）及 `sharp` RGBA 后处理（`alpha >= 16` 紧裁剪 + 5% 留白 + 1280px WebP）、Studio(2)/Vision(4) 独立信号量、16 槽位带 `inUse` 锁预览缓存与全链路断连取消保护。
+- 放开 `compose.yaml` 中 `api` 的 `edge` 出网权限（不暴露端口，保持 `cutout` 仅 `private` 内网），同时支持无本地 `cutout` 时单独运行轨道 B。
+- 数据库迁移 `004-ai-studio.sql` 新增 `items.image_source`、`items.ai_profile` 与 `wardrobe_settings` 表。
+- 前端落地独立设置页、衣橱/搭配顶栏设置按钮与右下角悬浮胶囊 FAB，以及录入页与详情页的方案 C 交互（定向重生成、暖灰 AI 识图建议横幅、延迟原子新建标签、全程可取消、失败不丢旧图）。
 
 ---
 
@@ -108,3 +108,6 @@
   - 完成 `u2netp`（原参数 / `decontaminate` / `alpha_matting`）、`isnet-general-use` 与 `birefnet-general-lite` 在真实外套与多场景样本上的 CPU 实测对比，用户拍板选用 **`isnet-general-use`**（`170 MiB`、`OMP_NUM_THREADS=2` 下 M5 热推理 ~0.8s、启动常驻 ~400 MiB、单张推理峰值 ~2.2–2.4 GiB；`birefnet-general-lite` 峰值 7.7–9.5 GiB 且慢 6–10 倍故淘汰）。
   - 落地 `apps/cutout` 升级（640px `quality=92` 透明 WebP、向量化孤岛清理、6 步测地边缘去溢色、不改主体原色、关闭 ORT 持久化 arena + Linux `malloc_trim(0)`）与 `apps/api` 1024px 原图 `.jpg` 双文件独占落盘/回滚、`30s` 超时及新单品重跑去背景链路。
   - 通过两轮 Codex 严格 Review（零 P0/P1）及全栈测试（`apps/cutout` 8 项、`apps/api` 10 项、`apps/web` 44 项 + type-check + build 全部通过）；本机无 Docker，剩余「Linux 目标容器镜像构建与连续推理内存验收」留待部署 4C4G 主机时复验。
+- **2026-12-10（Stage 2B 落地闭环）**：
+  - 完成 Stage 2B（Issue #1）：数据库迁移 `004-ai-studio.sql`、`apps/api/src/ai/` 火山方舟原生透明棚拍与识图模块、`sharp` 1280px 透明 WebP 后处理、独立信号量与全链路断连取消（含 `fsync` 窗口防幽灵写入）、设置页、顶栏设置入口 + 悬浮 FAB，以及录入页/详情页方案 C 闭环。
+  - macOS 本地 `apps/api`（20 项含假 Ark 服务真实 HTTP/SQLite/磁盘集成测试）与 `apps/web`（53 项 + `vue-tsc` + `uni build`）全部通过；目标 4 核 4 GB Linux Docker 主机镜像构建（`sharp` glibc 预编译包）、`api` 经 `edge` 出网及真实内存表现留待目标容器实机复验。

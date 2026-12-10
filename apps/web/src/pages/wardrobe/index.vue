@@ -5,9 +5,8 @@
         <text class="catalog-wordmark">Wearly</text>
         <h1 class="catalog-heading">衣橱</h1>
       </view>
-      <component :is="'button'" class="catalog-action header-pill" @click="onAdd">
-        <image class="action-icon" src="/static/plus.svg" mode="aspectFit" aria-hidden="true" />
-        录入单品
+      <component :is="'button'" type="button" class="settings-icon-btn" aria-label="设置" @click="openSettings">
+        <image class="settings-icon" src="/static/settings.svg" mode="aspectFit" aria-hidden="true" />
       </component>
     </header>
 
@@ -96,6 +95,11 @@
         @select="onSelect"
       />
     </template>
+
+    <component :is="'button'" type="button" class="catalog-action catalog-fab" @click="onAdd">
+      <image class="action-icon" src="/static/plus.svg" mode="aspectFit" aria-hidden="true" />
+      录入单品
+    </component>
 
     <TagFilterPopup
       v-model:open="tagPopupOpen"
@@ -220,6 +224,10 @@ useCutoutPolling(() => items.value?.some((item) => item.cutoutStatus === 'pendin
   if (isCurrent() && items.value === before) items.value = fresh
 })
 
+function openSettings() {
+  uni.navigateTo({ url: '/pages/settings/index' })
+}
+
 function onSelect(item: Item) {
   uni.navigateTo({ url: `/pages/item/detail?id=${item.id}` })
 }
@@ -305,6 +313,6 @@ function onAdd() {
 }
 
 .body {
-  padding: 2px 0 var(--sp-8);
+  padding: 2px 0 calc(80px + env(safe-area-inset-bottom, 0px));
 }
 </style>

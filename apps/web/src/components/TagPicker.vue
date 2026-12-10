@@ -31,7 +31,7 @@
     </component>
 
     <view v-if="recommendedTags.length && !normalizedQuery" class="group">
-      <text class="group-label">来自已选单品</text>
+      <text class="group-label">{{ recommendedLabel }}</text>
       <view class="pills">
         <component
           :is="'button'"
@@ -109,11 +109,15 @@ const props = withDefaults(defineProps<{
   tags: Tag[]
   modelValue: string[]
   recommendedIds?: string[]
+  recommendedLabel?: string
+  maxTags?: number
   busy?: boolean
   loadFailed?: boolean
   placeholder?: string
 }>(), {
   recommendedIds: () => [],
+  recommendedLabel: '来自已选单品',
+  maxTags: MAX_ENTITY_TAGS,
   busy: false,
   loadFailed: false,
   placeholder: '搜索或输入新标签，回车即建…',
@@ -171,7 +175,7 @@ function toggle(id: string) {
     emit('update:modelValue', props.modelValue.filter((entry) => entry !== id))
     return
   }
-  if (props.modelValue.length >= MAX_ENTITY_TAGS) {
+  if (props.modelValue.length >= props.maxTags) {
     uni.showToast({ title: `最多添加 ${MAX_ENTITY_TAGS} 个标签`, icon: 'none' })
     return
   }
@@ -180,7 +184,7 @@ function toggle(id: string) {
 
 function selectIfNeeded(id: string): boolean {
   if (isSelected(id)) return true
-  if (props.modelValue.length >= MAX_ENTITY_TAGS) {
+  if (props.modelValue.length >= props.maxTags) {
     uni.showToast({ title: `最多添加 ${MAX_ENTITY_TAGS} 个标签`, icon: 'none' })
     return false
   }
@@ -207,7 +211,7 @@ async function createAndSelect(raw: string) {
     return
   }
 
-  if (props.modelValue.length >= MAX_ENTITY_TAGS) {
+  if (props.modelValue.length >= props.maxTags) {
     uni.showToast({ title: `最多添加 ${MAX_ENTITY_TAGS} 个标签`, icon: 'none' })
     return
   }

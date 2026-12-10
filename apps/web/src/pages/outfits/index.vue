@@ -5,9 +5,8 @@
         <text class="catalog-wordmark">Wearly</text>
         <h1 class="catalog-heading">搭配</h1>
       </view>
-      <component :is="'button'" class="catalog-action header-pill" @click="goCreate">
-        <image class="action-icon" src="/static/plus.svg" mode="aspectFit" aria-hidden="true" />
-        新建搭配
+      <component :is="'button'" type="button" class="settings-icon-btn" aria-label="设置" @click="openSettings">
+        <image class="settings-icon" src="/static/settings.svg" mode="aspectFit" aria-hidden="true" />
       </component>
     </header>
 
@@ -100,6 +99,11 @@
         />
       </view>
     </template>
+
+    <component :is="'button'" type="button" class="catalog-action catalog-fab" @click="goCreate">
+      <image class="action-icon" src="/static/plus.svg" mode="aspectFit" aria-hidden="true" />
+      新建搭配
+    </component>
 
     <TagFilterPopup
       v-model:open="tagPopupOpen"
@@ -254,6 +258,10 @@ const visibleRows = computed(() =>
   )
 )
 
+function openSettings() {
+  uni.navigateTo({ url: '/pages/settings/index' })
+}
+
 function open(id: string) {
   uni.navigateTo({ url: `/pages/outfits/detail?id=${id}` })
 }
@@ -358,6 +366,6 @@ function goCreate() {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px 12px;
-  padding: 4px 0 var(--sp-8);
+  padding: 4px 0 calc(80px + env(safe-area-inset-bottom, 0px));
 }
 </style>

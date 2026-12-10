@@ -157,6 +157,43 @@ page {
   font-size: 13px;
 }
 
+.settings-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-out), background-color 0.16s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.settings-icon-btn:active {
+  transform: scale(0.93);
+  background: var(--canvas);
+}
+
+.settings-icon {
+  width: 19px;
+  height: 19px;
+}
+
+.catalog-fab {
+  position: fixed;
+  right: max(var(--gutter), calc((100vw - var(--content-width)) / 2 + var(--gutter)));
+  bottom: calc(var(--window-bottom, 50px) + 16px);
+  z-index: 20;
+  min-height: 46px;
+  padding: 0 20px;
+  box-shadow: var(--shadow-float);
+}
+
 .action-icon {
   width: 15px;
   height: 15px;

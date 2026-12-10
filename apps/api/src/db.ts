@@ -5,7 +5,7 @@ export const LOCAL_WARDROBE_ID = 'local'
 export const DB_FILENAME = 'wearly.sqlite'
 export type DataKind = 'demo' | 'test' | 'production'
 
-const migrations = ['001-initial.sql', '002-outfits.sql', '003-tags.sql']
+const migrations = ['001-initial.sql', '002-outfits.sql', '003-tags.sql', '004-ai-studio.sql']
 
 export function transaction<T>(db: DatabaseSync, run: () => T): T {
   // 先取得写事务，再检查待修改的数据，避免校验和写入之间被其他连接改动。

@@ -1,19 +1,34 @@
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
+import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import express, { type ErrorRequestHandler, type RequestHandler, type Response } from 'express'
+import express, { type ErrorRequestHandler, type Express, type RequestHandler, type Response } from 'express'
 import multer from 'multer'
+import {
+  AiError,
+  createAiService,
+  VALID_CATEGORIES,
+  type AiConfig,
+  type Category,
+} from './ai/index.ts'
 import { type AuthConfig, type AuthRuntimeOptions, registerAuth } from './auth.ts'
 import { createCutoutWorker } from './cutouts.ts'
 import { LOCAL_WARDROBE_ID, transaction } from './db.ts'
 import { registerOutfits } from './outfits.ts'
-import { savePhotoWithCutout } from './photos.ts'
-import { createTagStore, registerTags, validTagIds } from './tags.ts'
+import { saveCutout, savePhotoWithCutout, type SavePhotoOptions } from './photos.ts'
+import { createSettingsStore, registerSettings } from './settings.ts'
+import {
+  createTagStore,
+  MAX_ENTITY_TAGS,
+  normalizeTagName,
+  registerTags,
+  validTagIds,
+} from './tags.ts'
 
-const CATEGORIES = new Set(['top', 'bottom', 'dress', 'outer', 'shoes', 'bag', 'accessory'])
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024
 const upload = multer({
-  limits: { fileSize: MAX_PHOTO_BYTES, files: 1, fields: 2, fieldSize: 4096 },
+  limits: { fileSize: MAX_PHOTO_BYTES, files: 1, fields: 4, fieldSize: 8192 },
 }).single('photo')
 const parseUpload: RequestHandler = (req, res, next) => {
   upload(req, res, (error: unknown) => {
@@ -25,6 +40,17 @@ const parseUpload: RequestHandler = (req, res, next) => {
   })
 }
 
+export interface AppRuntimeOptions extends AuthRuntimeOptions {
+  aiConfig?: AiConfig | null
+  studioTimeoutMs?: number
+  visionTimeoutMs?: number
+  studioPreviewTtlMs?: number
+  profileCacheTtlMs?: number
+  photoOptions?: SavePhotoOptions
+}
+
+export type WearlyApp = Express & { shutdown: () => void }
+
 interface ItemRow {
   id: string
   wardrobe_id: string
@@ -32,6 +58,8 @@ interface ItemRow {
   original_key: string
   cutout_key: string | null
   cutout_status: 'pending' | 'done' | 'failed'
+  image_source: 'cutout' | 'studio'
+  ai_profile: string | null
   archived: number
   created_at: number
 }
@@ -52,31 +80,95 @@ const validatePhoto: RequestHandler = (req, res, next) => {
   next()
 }
 
+function isCategory(value: unknown): value is Category {
+  return typeof value === 'string' && VALID_CATEGORIES.has(value as Category)
+}
+
+function parseNewTagNames(raw: unknown): Array<{ name: string; norm: string }> | null {
+  if (typeof raw !== 'string') return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (!Array.isArray(parsed) || parsed.length > MAX_ENTITY_TAGS) return null
+  const result: Array<{ name: string; norm: string }> = []
+  for (const entry of parsed) {
+    const normalized = normalizeTagName(entry)
+    if (!normalized) return null
+    result.push(normalized)
+  }
+  return result
+}
+
+async function withClientDisconnect<T>(
+  res: Response,
+  run: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController()
+  const onClose = () => {
+    if (!res.writableEnded) controller.abort()
+  }
+  res.on('close', onClose)
+  try {
+    return await run(controller.signal)
+  } finally {
+    res.off('close', onClose)
+  }
+}
+
+function respondAiError(error: unknown, res: Response, signal: AbortSignal): boolean {
+  if (signal.aborted || res.writableEnded) return true
+  if (error instanceof AiError) {
+    if (error.code === 'ai_aborted') return true
+    if (error.retryAfter !== undefined) res.set('Retry-After', String(error.retryAfter))
+    res.status(error.status).json({ error: error.code })
+    return true
+  }
+  return false
+}
+
 export function createApp(
   db: DatabaseSync,
   imageDirectory: string,
   publicOrigin: URL | null = null,
   cutoutUrl: URL | null = null,
   authConfig: AuthConfig | null = null,
-  authOptions?: AuthRuntimeOptions,
-) {
+  options: AppRuntimeOptions = {},
+): WearlyApp {
   const app = express()
   const cutouts = createCutoutWorker(db, imageDirectory, cutoutUrl)
   const tagStore = createTagStore(db)
+  const settingsStore = createSettingsStore(db, options.now)
+  const aiService = createAiService({
+    config: options.aiConfig ?? null,
+    now: options.now,
+    studioTimeoutMs: options.studioTimeoutMs,
+    visionTimeoutMs: options.visionTimeoutMs,
+    previewTtlMs: options.studioPreviewTtlMs,
+    profileTtlMs: options.profileCacheTtlMs,
+  })
+  const photoOptions = options.photoOptions
 
-  async function renderCutout(jpeg: Buffer, res: Response) {
+  async function renderCutout(jpeg: Buffer, res: Response, signal?: AbortSignal) {
     if (!cutoutUrl) {
-      res.status(503).json({ error: 'cutout_unavailable' })
+      if (!signal?.aborted && !res.writableEnded) {
+        res.status(503).json({ error: 'cutout_unavailable' })
+      }
       return
     }
-    const preview = cutouts.preview(jpeg)
+    const preview = cutouts.preview(jpeg, signal)
     if (!preview) {
-      res.status(503).set('Retry-After', '1').json({ error: 'cutout_busy' })
+      if (!signal?.aborted && !res.writableEnded) {
+        res.status(503).set('Retry-After', '1').json({ error: 'cutout_busy' })
+      }
       return
     }
     try {
       return await preview
     } catch (error) {
+      if (signal?.aborted || res.writableEnded) return
       console.error('Cutout failed:', error)
       res.status(502).json({ error: 'cutout_failed' })
     }
@@ -85,6 +177,10 @@ export function createApp(
   function canRetryCutout(item: ItemRow) {
     // 演示单品的原始素材已经是透明 WebP，服务只处理上传的 JPEG。
     return Boolean(cutoutUrl && item.original_key.endsWith('.jpg') && !item.archived)
+  }
+
+  function canGenerateStudio(item: ItemRow) {
+    return Boolean(!item.archived && item.original_key.endsWith('.jpg'))
   }
 
   function itemResponse(value: unknown) {
@@ -97,12 +193,15 @@ export function createApp(
       originalUri: `/api/items/${item.id}/photo?v=${item.original_key}`,
       cutoutUri: item.cutout_key ? `/api/items/${item.id}/cutout?v=${item.cutout_key}` : null,
       cutoutStatus: item.cutout_status,
+      imageSource: item.image_source,
       canRetryCutout: canRetryCutout(item),
+      canGenerateStudio: canGenerateStudio(item),
       archived: Boolean(item.archived),
       createdAt: item.created_at,
       tagIds: tagStore.getItemTagIds(item.id),
     }
   }
+
   app.disable('x-powered-by')
   app.get('/health', (_req, res) => res.json({ status: 'ready' }))
   app.use('/api', (req, res, next) => {
@@ -132,7 +231,12 @@ export function createApp(
     next()
   })
   app.use('/api', express.json({ limit: '16kb' }))
-  registerAuth(app, db, authConfig, publicOrigin !== null, authOptions)
+  registerAuth(app, db, authConfig, publicOrigin !== null, options)
+  registerSettings(app, settingsStore, {
+    aiEnabled: aiService.enabled,
+    aiProvider: aiService.providerName,
+    cutoutEnabled: Boolean(cutoutUrl),
+  })
 
   const listItems = db.prepare(`
     SELECT * FROM items
@@ -141,8 +245,8 @@ export function createApp(
   `)
   const findItem = db.prepare('SELECT * FROM items WHERE wardrobe_id = ? AND id = ?')
   const insertItem = db.prepare(`
-    INSERT INTO items (id, wardrobe_id, category, original_key, cutout_key, created_at, cutout_status)
-    VALUES (?, ?, ?, ?, ?, ?, 'done')
+    INSERT INTO items (id, wardrobe_id, category, original_key, cutout_key, created_at, cutout_status, image_source, ai_profile)
+    VALUES (?, ?, ?, ?, ?, ?, 'done', ?, ?)
     RETURNING *
   `)
   const patchItem = db.prepare(`
@@ -150,8 +254,13 @@ export function createApp(
     WHERE wardrobe_id = ? AND id = ?
     RETURNING *
   `)
+  const applyStudioCutout = db.prepare(`
+    UPDATE items SET cutout_key = ?, image_source = 'studio', cutout_status = 'done'
+    WHERE wardrobe_id = ? AND id = ? AND original_key = ? AND archived = 0
+    RETURNING *
+  `)
   const replacePhoto = db.prepare(`
-    UPDATE items SET original_key = ?, cutout_key = ?, cutout_status = 'done'
+    UPDATE items SET original_key = ?, cutout_key = ?, image_source = ?, cutout_status = 'done', ai_profile = NULL
     WHERE wardrobe_id = ? AND id = ? AND original_key = ?
     RETURNING *
   `)
@@ -162,7 +271,7 @@ export function createApp(
 
   app.get('/api/items', (req, res) => {
     const { category, includeArchived } = req.query
-    if (category !== undefined && (typeof category !== 'string' || !CATEGORIES.has(category))) {
+    if (category !== undefined && !isCategory(category)) {
       return res.status(400).json({ error: 'invalid_category' })
     }
     if (includeArchived !== undefined && includeArchived !== 'true' && includeArchived !== 'false') {
@@ -191,11 +300,55 @@ export function createApp(
     if (webp) res.type('image/webp').send(webp)
   })
 
+  app.post('/api/ai/studio-preview', parseUpload, validatePhoto, async (req, res) => {
+    if (!aiService.enabled) {
+      return res.status(503).json({ error: 'ai_unavailable' })
+    }
+    const rawCategory: unknown = req.body?.category
+    let category: Category | undefined
+    if (rawCategory !== undefined && rawCategory !== '') {
+      if (!isCategory(rawCategory)) return res.status(400).json({ error: 'invalid_category' })
+      category = rawCategory
+    }
+
+    await withClientDisconnect(res, async (signal) => {
+      try {
+        const { webp, token } = await aiService.generateStudioPreview(
+          LOCAL_WARDROBE_ID,
+          req.file!.buffer,
+          category,
+          signal,
+        )
+        if (signal.aborted || res.writableEnded) return
+        res.set('X-Wearly-Studio-Token', token).type('image/webp').send(webp)
+      } catch (error) {
+        if (!respondAiError(error, res, signal)) throw error
+      }
+    })
+  })
+
+  app.post('/api/ai/recognize', parseUpload, validatePhoto, async (req, res) => {
+    if (!aiService.enabled) {
+      return res.status(503).json({ error: 'ai_unavailable' })
+    }
+    const existingTags = tagStore.listTagSummaries(LOCAL_WARDROBE_ID, 100)
+    await withClientDisconnect(res, async (signal) => {
+      try {
+        const result = await aiService.recognize(LOCAL_WARDROBE_ID, req.file!.buffer, existingTags, signal)
+        if (signal.aborted || res.writableEnded) return
+        res.json(result)
+      } catch (error) {
+        if (!respondAiError(error, res, signal)) throw error
+      }
+    })
+  })
+
   app.post('/api/items', parseUpload, validatePhoto, async (req, res) => {
     const category: unknown = req.body?.category
-    if (typeof category !== 'string' || !CATEGORIES.has(category)) {
+    if (!isCategory(category)) {
       return res.status(400).json({ error: 'invalid_category' })
     }
+
     let tagIds: string[] | undefined
     if (req.body?.tagIds !== undefined) {
       if (typeof req.body.tagIds !== 'string') return res.status(400).json({ error: 'invalid_tag_ids' })
@@ -206,30 +359,104 @@ export function createApp(
       } catch {
         return res.status(400).json({ error: 'invalid_tag_ids' })
       }
-      if (!tagStore.tagsExist(tagIds)) return res.status(409).json({ error: 'tag_unavailable' })
     }
-    const webp = await renderCutout(req.file!.buffer, res)
-    if (!webp) return
+
+    let newTags: Array<{ name: string; norm: string }> = []
+    if (req.body?.newTagNames !== undefined) {
+      const parsedNew = parseNewTagNames(req.body.newTagNames)
+      if (!parsedNew) return res.status(400).json({ error: 'invalid_new_tag_names' })
+      newTags = parsedNew
+    }
+
+    const rawStudioToken: unknown = req.body?.studioPreviewToken
+    let studioPreviewToken: string | undefined
+    if (rawStudioToken !== undefined && rawStudioToken !== '') {
+      if (typeof rawStudioToken !== 'string') {
+        return res.status(400).json({ error: 'invalid_studio_preview_token' })
+      }
+      studioPreviewToken = rawStudioToken
+    }
+
+    if (tagIds && !tagStore.tagsExist(tagIds)) {
+      return res.status(409).json({ error: 'tag_unavailable' })
+    }
+
+    let webp: Buffer | undefined
+    let imageSource: 'cutout' | 'studio' = 'cutout'
+    let lease: ReturnType<typeof aiService.acquireStudioPreview> extends infer O
+      ? O extends { kind: 'ok'; lease: infer L } ? L | undefined : never
+      : never
+
+    if (studioPreviewToken) {
+      const acquired = aiService.acquireStudioPreview(LOCAL_WARDROBE_ID, studioPreviewToken, req.file!.buffer)
+      if (acquired.kind === 'expired') {
+        return res.status(409).json({ error: 'studio_preview_expired' })
+      }
+      if (acquired.kind === 'in_use') {
+        return res.status(409).json({ error: 'studio_preview_in_use' })
+      }
+      lease = acquired.lease
+      webp = lease.webp
+      imageSource = 'studio'
+    } else {
+      webp = await renderCutout(req.file!.buffer, res)
+      if (!webp) return
+    }
+
     const id = randomUUID()
     const tagUnavailable = new Error('Tag unavailable')
+    const tooManyTags = new Error('Too many tags')
+    const cachedProfile = aiService.peekCachedProfile(LOCAL_WARDROBE_ID, req.file!.buffer)
+
     try {
-      const item = await savePhotoWithCutout(imageDirectory, req.file!.buffer, webp, ({ originalKey, cutoutKey }) =>
-        transaction(db, () => {
-          if (tagIds && !tagStore.tagsExist(tagIds)) throw tagUnavailable
-          const created = insertItem.get(id, LOCAL_WARDROBE_ID, category, originalKey, cutoutKey, Date.now())
-          if (tagIds) tagStore.setItemTags(id, tagIds)
-          return created
-        }))
+      const item = await savePhotoWithCutout(
+        imageDirectory,
+        req.file!.buffer,
+        webp,
+        ({ originalKey, cutoutKey }) =>
+          transaction(db, () => {
+            if (tagIds && !tagStore.tagsExist(tagIds)) throw tagUnavailable
+            const resolvedNewIds = newTags.length > 0
+              ? tagStore.resolveOrCreateTags(LOCAL_WARDROBE_ID, newTags)
+              : []
+            const finalTagIds = [...new Set([...(tagIds ?? []), ...resolvedNewIds])]
+            if (finalTagIds.length > MAX_ENTITY_TAGS) throw tooManyTags
+            const created = insertItem.get(
+              id,
+              LOCAL_WARDROBE_ID,
+              category,
+              originalKey,
+              cutoutKey,
+              Date.now(),
+              imageSource,
+              cachedProfile,
+            )
+            if (finalTagIds.length > 0) tagStore.setItemTags(id, finalTagIds)
+            return created
+          }),
+        photoOptions,
+      )
+      lease?.commit()
+      aiService.deleteCachedProfile(LOCAL_WARDROBE_ID, req.file!.buffer)
       res.status(201).location(`/api/items/${id}`).json(itemResponse(item))
     } catch (error) {
-      if (error !== tagUnavailable) throw error
-      res.status(409).json({ error: 'tag_unavailable' })
+      if (error === tooManyTags) {
+        res.status(400).json({ error: 'too_many_tags' })
+        return
+      }
+      if (error === tagUnavailable) {
+        res.status(409).json({ error: 'tag_unavailable' })
+        return
+      }
+      throw error
+    } finally {
+      lease?.release()
     }
   })
 
   app.patch('/api/items/:id', (req, res) => {
     const { category, archived, tagIds } = req.body ?? {}
-    if (category !== undefined && (typeof category !== 'string' || !CATEGORIES.has(category))) {
+    if (category !== undefined && !isCategory(category)) {
       return res.status(400).json({ error: 'invalid_category' })
     }
     if (archived !== undefined && typeof archived !== 'boolean') {
@@ -259,25 +486,105 @@ export function createApp(
     res.status(result.status).json({ error: result.error })
   })
 
+  app.post('/api/items/:id/studio', async (req, res) => {
+    const id = String(req.params.id)
+    const current = findItem.get(LOCAL_WARDROBE_ID, id) as ItemRow | undefined
+    if (!current) return res.status(404).json({ error: 'item_not_found' })
+    if (!aiService.enabled) return res.status(503).json({ error: 'ai_unavailable' })
+    if (!canGenerateStudio(current)) return res.status(409).json({ error: 'studio_unavailable' })
+
+    const jpeg = await readFile(join(imageDirectory, current.original_key))
+    const photoChanged = new Error('Photo changed during studio generation')
+    const abortedError = new Error('Client disconnected before publish')
+
+    await withClientDisconnect(res, async (signal) => {
+      try {
+        const webp = await aiService.generateStudioForItem(
+          LOCAL_WARDROBE_ID,
+          jpeg,
+          current.category as Category,
+          signal,
+        )
+        if (signal.aborted || res.writableEnded) return
+        const item = await saveCutout(
+          imageDirectory,
+          webp,
+          (cutoutKey) => {
+            if (signal.aborted) throw abortedError
+            const updated = applyStudioCutout.get(cutoutKey, LOCAL_WARDROBE_ID, id, current.original_key)
+            if (!updated) throw photoChanged
+            return updated
+          },
+          photoOptions,
+        )
+        if (signal.aborted || res.writableEnded) return
+        res.json(itemResponse(item))
+      } catch (error) {
+        if (error === abortedError || signal.aborted || res.writableEnded) return
+        if (error === photoChanged) {
+          res.status(409).json({ error: 'photo_changed' })
+          return
+        }
+        if (!respondAiError(error, res, signal)) throw error
+      }
+    })
+  })
+
   app.put('/api/items/:id/photo', parseUpload, validatePhoto, async (req, res) => {
     const id = String(req.params.id)
     const current = findItem.get(LOCAL_WARDROBE_ID, id) as ItemRow | undefined
     if (!current) return res.status(404).json({ error: 'item_not_found' })
-    const webp = await renderCutout(req.file!.buffer, res)
-    if (!webp) return
+
+    const useStudio = aiService.enabled && (!cutoutUrl || settingsStore.getStoredAiStudioDefault(LOCAL_WARDROBE_ID))
     const photoChanged = new Error('Photo changed during cutout')
-    try {
-      // Keep the old display photo until the new files are ready and still match this update.
-      const item = await savePhotoWithCutout(imageDirectory, req.file!.buffer, webp, ({ originalKey, cutoutKey }) => {
-        const updated = replacePhoto.get(originalKey, cutoutKey, LOCAL_WARDROBE_ID, id, current.original_key)
-        if (!updated) throw photoChanged
-        return updated
-      })
-      res.json(itemResponse(item))
-    } catch (error) {
-      if (error !== photoChanged) throw error
-      res.status(409).json({ error: 'photo_changed' })
-    }
+    const abortedError = new Error('Client disconnected before publish')
+
+    await withClientDisconnect(res, async (signal) => {
+      try {
+        let webp: Buffer | undefined
+        if (useStudio) {
+          webp = await aiService.generateStudioForItem(
+            LOCAL_WARDROBE_ID,
+            req.file!.buffer,
+            current.category as Category,
+            signal,
+          )
+        } else {
+          webp = await renderCutout(req.file!.buffer, res, signal)
+          if (!webp) return
+        }
+        if (signal.aborted || res.writableEnded) return
+        // Keep the old display photo until the new files are ready and still match this update.
+        const item = await savePhotoWithCutout(
+          imageDirectory,
+          req.file!.buffer,
+          webp,
+          ({ originalKey, cutoutKey }) => {
+            if (signal.aborted) throw abortedError
+            const updated = replacePhoto.get(
+              originalKey,
+              cutoutKey,
+              useStudio ? 'studio' : 'cutout',
+              LOCAL_WARDROBE_ID,
+              id,
+              current.original_key,
+            )
+            if (!updated) throw photoChanged
+            return updated
+          },
+          photoOptions,
+        )
+        if (signal.aborted || res.writableEnded) return
+        res.json(itemResponse(item))
+      } catch (error) {
+        if (error === abortedError || signal.aborted || res.writableEnded) return
+        if (error === photoChanged) {
+          res.status(409).json({ error: 'photo_changed' })
+          return
+        }
+        if (!respondAiError(error, res, signal)) throw error
+      }
+    })
   })
 
   app.post('/api/items/:id/cutout', (req, res) => {
@@ -317,5 +624,9 @@ export function createApp(
   // 错误中间件放在路由之后，才能接到上传解析和路由处理抛出的异常。
   app.use(handleError)
   cutouts.wake()
-  return app
+  return Object.assign(app, {
+    shutdown() {
+      aiService.abortAll()
+    },
+  })
 }

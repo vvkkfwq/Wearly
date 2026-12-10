@@ -34,29 +34,32 @@ export function requireOk(response: Response) {
   }
 }
 
-export async function readJson<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    let code: string | undefined
-    let details: ApiErrorDetails | undefined
-    try {
-      const body = await response.json() as {
-        error?: unknown
-        remainingAttempts?: unknown
-        retryAfterSeconds?: unknown
-      }
-      if (typeof body?.error === 'string') code = body.error
-      const parsed: ApiErrorDetails = {}
-      if (typeof body?.remainingAttempts === 'number') parsed.remainingAttempts = body.remainingAttempts
-      if (typeof body?.retryAfterSeconds === 'number') parsed.retryAfterSeconds = body.retryAfterSeconds
-      if (Object.keys(parsed).length > 0) details = parsed
-    } catch {
-      // 非 JSON 错误响应保留状态码即可
+export async function ensureOk(response: Response): Promise<void> {
+  if (response.ok) return
+  let code: string | undefined
+  let details: ApiErrorDetails | undefined
+  try {
+    const body = await response.json() as {
+      error?: unknown
+      remainingAttempts?: unknown
+      retryAfterSeconds?: unknown
     }
-    if (response.status === 401 && code !== 'invalid_passcode') {
-      unauthorizedHandler?.()
-    }
-    throw new ApiError(response.status, code, details)
+    if (typeof body?.error === 'string') code = body.error
+    const parsed: ApiErrorDetails = {}
+    if (typeof body?.remainingAttempts === 'number') parsed.remainingAttempts = body.remainingAttempts
+    if (typeof body?.retryAfterSeconds === 'number') parsed.retryAfterSeconds = body.retryAfterSeconds
+    if (Object.keys(parsed).length > 0) details = parsed
+  } catch {
+    // 非 JSON 错误响应保留状态码即可
   }
+  if (response.status === 401 && code !== 'invalid_passcode') {
+    unauthorizedHandler?.()
+  }
+  throw new ApiError(response.status, code, details)
+}
+
+export async function readJson<T>(response: Response): Promise<T> {
+  await ensureOk(response)
   return response.json()
 }
 

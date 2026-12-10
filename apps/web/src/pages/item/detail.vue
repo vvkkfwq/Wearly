@@ -3,7 +3,7 @@
     <CatalogPageHeader
       title="单品"
       :menu-label="item && !item.archived ? '单品操作' : undefined"
-      :menu-disabled="replacing"
+      :menu-disabled="isBusy"
       @back="goBack"
       @menu="openMenu"
     />
@@ -13,35 +13,93 @@
         <view class="hero-pad">
           <GarmentImage :item="item" />
         </view>
-        <CutoutProgress v-if="replacing || retrying || item.cutoutStatus === 'pending'" />
+        <CutoutProgress v-if="isBusy" :label="progressLabel" />
         <view v-if="item.archived" class="archived-pill">已移出衣橱</view>
+      </view>
+
+      <!-- 方案 C：主图下方紧凑棚拍操作条（未归档且有 .jpg 原图时展示） -->
+      <view v-if="item.canGenerateStudio" class="guided-strip">
+        <view class="guided-copy">
+          <text class="guided-title">
+            {{ item.imageSource === 'studio' ? '当前展示 AI 棚拍图' : '当前展示本地实拍抠图' }}
+          </text>
+          <text class="guided-sub">
+            {{
+              !settings.aiEnabled
+                ? '请先在服务端配置 AI Key 以生成棚拍图'
+                : activeMode === 'studio'
+                  ? `正在按「${categoryLabel(item.category)}」生成棚拍图，可随时取消`
+                  : `将按当前品类「${categoryLabel(item.category)}」生成，失败不丢旧图`
+            }}
+          </text>
+        </view>
+        <component
+          v-if="activeMode === 'studio'"
+          :is="'button'"
+          type="button"
+          class="strip-btn"
+          @click="cancelStudio"
+        >
+          取消
+        </component>
+        <component
+          v-else
+          :is="'button'"
+          type="button"
+          class="strip-btn"
+          :class="{ primary: settings.aiEnabled, muted: !settings.aiEnabled }"
+          :disabled="isBusy"
+          @click="onGenerateStudio"
+        >
+          {{ item.imageSource === 'studio' ? '重生成棚拍' : '转为棚拍图' }}
+        </component>
+      </view>
+
+      <view v-if="studioError" class="error-banner" role="alert">
+        <text class="error-text">棚拍图生成失败，已保留原有成图，可随时重试。</text>
+      </view>
+      <view v-else-if="cancelNotice" class="notice-banner" role="status">
+        <text class="notice-text">{{ cancelNotice }}</text>
       </view>
 
       <view class="action-row">
         <component
           v-if="!item.archived"
           :is="'button'"
+          type="button"
           class="catalog-action primary-cta"
-          :disabled="replacing"
+          :disabled="isBusy"
           @click="styleWithItem"
         >
           <image class="action-icon" src="/static/sparkles.svg" mode="aspectFit" aria-hidden="true" />
           用这件搭配
         </component>
         <component
+          v-if="activeMode === 'replacePhoto'"
           :is="'button'"
+          type="button"
           class="secondary-cta"
           :class="{ full: item.archived }"
-          :disabled="replacing"
+          @click="cancelReplacePhoto"
+        >
+          取消换照
+        </component>
+        <component
+          v-else
+          :is="'button'"
+          type="button"
+          class="secondary-cta"
+          :class="{ full: item.archived }"
+          :disabled="isBusy"
           @click="changePhoto"
         >
           <image class="secondary-icon" src="/static/camera.svg" mode="aspectFit" aria-hidden="true" />
-          {{ replacing ? '正在换照…' : '换照片' }}
+          换照片
         </component>
       </view>
 
       <view class="info-card">
-        <component :is="'button'" class="info-row" @click="changeCategory">
+        <component :is="'button'" type="button" class="info-row" :disabled="isBusy" @click="changeCategory">
           <span class="info-label">品类</span>
           <span class="info-value">{{ categoryLabel(item.category) }}</span>
         </component>
@@ -49,6 +107,7 @@
         <component
           v-if="!item.archived"
           :is="'button'"
+          type="button"
           class="info-row tag-row"
           @click="tagsFailed ? refreshTags() : openTagPicker()"
         >
@@ -73,12 +132,15 @@
         <component
           v-if="item.canRetryCutout"
           :is="'button'"
+          type="button"
           class="info-row retry-row"
-          :disabled="retrying || replacing || item.cutoutStatus === 'pending'"
+          :disabled="isBusy"
           @click="retryCutout"
         >
-          <span class="info-label">背景处理</span>
-          <span class="info-value accent">{{ retrying ? '正在重新去背景…' : '重新去背景' }}</span>
+          <span class="info-label">本地去背景</span>
+          <span class="info-value muted-action">
+            {{ activeMode === 'localRetry' || item.cutoutStatus === 'pending' ? '正在去背景…' : '改用本地重新去背景' }}
+          </span>
         </component>
       </view>
 
@@ -116,15 +178,16 @@
           :is="'button'"
           v-for="def in CATEGORIES"
           :key="def.key"
+          type="button"
           class="popup-choice"
           :aria-pressed="def.key === item?.category"
           @click="selectCategory(def.key)"
         >{{ def.label }}</component>
       </div>
       <div v-else-if="panel === 'menu'" class="popup-choices">
-        <component :is="'button'" class="popup-choice" @click="panel = 'category'">修改品类</component>
-        <component :is="'button'" class="popup-choice" @click="openTagPickerFromMenu">编辑标签</component>
-        <component :is="'button'" class="popup-choice destructive" @click="panel = 'archive'">移出衣橱</component>
+        <component :is="'button'" type="button" class="popup-choice" @click="panel = 'category'">修改品类</component>
+        <component :is="'button'" type="button" class="popup-choice" @click="openTagPickerFromMenu">编辑标签</component>
+        <component :is="'button'" type="button" class="popup-choice destructive" @click="panel = 'archive'">移出衣橱</component>
       </div>
     </CatalogPopup>
 
@@ -144,10 +207,12 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onLoad, onShow } from '@dcloudio/uni-app'
+import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
+import { generateItemStudio } from '@/api/ai'
 import { isUnauthorizedError } from '@/api/http'
 import { getItem, listItems, replaceItemPhoto, retryItemCutout, updateItem } from '@/api/items'
 import { listOutfits } from '@/api/outfits'
+import { getSettings } from '@/api/settings'
 import { listTags } from '@/api/tags'
 import { CATEGORIES, categoryLabel } from '@/domain/categories'
 import { waitForMinimumCutoutProgress } from '@/domain/cutoutProgress'
@@ -159,22 +224,49 @@ import CutoutProgress from '@/components/CutoutProgress.vue'
 import GarmentImage from '@/components/GarmentImage.vue'
 import OutfitCard from '@/components/OutfitCard.vue'
 import TagPickerPopup from '@/components/TagPickerPopup.vue'
-import type { Category, Item, Outfit, Tag } from '@/domain/types'
+import type { Category, Item, Outfit, Tag, WardrobeSettings } from '@/domain/types'
+
+type DetailWorkMode = 'idle' | 'studio' | 'replacePhoto' | 'localRetry'
 
 const id = ref('')
 const item = ref<Item | null>(null)
+const settings = ref<WardrobeSettings>({
+  aiEnabled: false,
+  aiProvider: null,
+  aiStudioDefault: false,
+  cutoutEnabled: true,
+})
 const tags = ref<Tag[]>([])
 const tagsFailed = ref(false)
 let tagsVersion = 0
 const tagPickerOpen = ref(false)
 const savingTags = ref(false)
-const replacing = ref(false)
-const retrying = ref(false)
+const activeMode = ref<DetailWorkMode>('idle')
+const studioError = ref(false)
+const cancelNotice = ref('')
+let activeAbort: AbortController | undefined
+
 const usedIn = ref<Outfit[]>([])
 const itemsById = ref(new Map<string, Item>())
 const popupOpen = ref(false)
 const panel = ref<'menu' | 'category' | 'archive'>('category')
 const archiving = ref(false)
+
+const isBusy = computed(() =>
+  activeMode.value !== 'idle' || item.value?.cutoutStatus === 'pending',
+)
+
+const progressLabel = computed(() => {
+  if (activeMode.value === 'studio') return '正在生成 AI 棚拍图…'
+  if (
+    activeMode.value === 'replacePhoto' &&
+    settings.value.aiEnabled &&
+    (!settings.value.cutoutEnabled || settings.value.aiStudioDefault)
+  ) {
+    return '正在生成 AI 棚拍图…'
+  }
+  return '正在本地去背景…'
+})
 
 const tagsById = computed(() => new Map(tags.value.map((tag) => [tag.id, tag])))
 const itemTags = computed(() => resolveTags(item.value?.tagIds, tagsById.value))
@@ -193,21 +285,43 @@ const archiveMessage = computed(() => usedIn.value.length
   : '这件单品将从衣橱和新建搭配的列表中移除。'
 )
 
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError'
+}
+
+function mergeItemMedia(fresh: Item) {
+  if (!item.value || item.value.id !== fresh.id) return
+  const merged: Item = {
+    ...item.value,
+    originalUri: fresh.originalUri,
+    cutoutUri: fresh.cutoutUri,
+    cutoutStatus: fresh.cutoutStatus,
+    imageSource: fresh.imageSource,
+    canRetryCutout: fresh.canRetryCutout,
+    canGenerateStudio: fresh.canGenerateStudio,
+  }
+  item.value = merged
+  const nextMap = new Map(itemsById.value)
+  nextMap.set(merged.id, merged)
+  itemsById.value = nextMap
+}
+
 onLoad((query) => {
   id.value = (query?.id as string) ?? ''
 })
 
 onShow(load)
+
+onUnload(() => {
+  activeAbort?.abort()
+  activeAbort = undefined
+})
+
 useCutoutPolling(() => item.value?.cutoutStatus === 'pending', async (isCurrent) => {
   const beforeUri = item.value?.originalUri
   const fresh = await getItem(id.value)
   if (fresh && isCurrent() && item.value && item.value.originalUri === beforeUri) {
-    item.value = {
-      ...item.value,
-      cutoutUri: fresh.cutoutUri,
-      cutoutStatus: fresh.cutoutStatus,
-      canRetryCutout: fresh.canRetryCutout,
-    }
+    mergeItemMedia(fresh)
   }
 })
 
@@ -224,12 +338,21 @@ async function refreshTags() {
   }
 }
 
+async function refreshSettings() {
+  try {
+    settings.value = await getSettings()
+  } catch {
+    // 保留上次设置状态，不阻塞单品页加载
+  }
+}
+
 async function load() {
   if (!id.value) {
     goBack()
     return
   }
   void refreshTags()
+  void refreshSettings()
   try {
     const [found, outfits, allItems] = await Promise.all([
       getItem(id.value),
@@ -259,7 +382,7 @@ function goBack() {
 }
 
 function styleWithItem() {
-  if (!item.value) return
+  if (!item.value || isBusy.value) return
   uni.navigateTo({ url: `/pages/outfits/create?itemId=${item.value.id}` })
 }
 
@@ -268,11 +391,13 @@ function openOutfit(outfitId: string) {
 }
 
 function openMenu() {
+  if (isBusy.value) return
   panel.value = 'menu'
   popupOpen.value = true
 }
 
 function changeCategory() {
+  if (isBusy.value) return
   panel.value = 'category'
   popupOpen.value = true
 }
@@ -318,76 +443,149 @@ async function saveItemTags(nextTagIds: string[]) {
 
 async function selectCategory(category: Category) {
   popupOpen.value = false
-  if (!item.value || item.value.category === category) return
+  if (!item.value || isBusy.value || item.value.category === category) return
 
   const itemId = item.value.id
   try {
     const updated = await updateItem(itemId, { category })
     if (item.value?.id === updated.id) {
       item.value = { ...item.value, category: updated.category }
+      const nextMap = new Map(itemsById.value)
+      nextMap.set(updated.id, { ...(nextMap.get(updated.id) ?? updated), category: updated.category })
+      itemsById.value = nextMap
     }
   } catch {
     uni.showToast({ title: '品类修改失败，请重试', icon: 'none' })
   }
 }
 
+async function onGenerateStudio() {
+  if (!item.value || isBusy.value) return
+  if (!settings.value.aiEnabled) {
+    uni.showToast({ title: '请先在服务端配置 AI Key', icon: 'none' })
+    return
+  }
+  const itemId = item.value.id
+  const controller = new AbortController()
+  activeAbort = controller
+  activeMode.value = 'studio'
+  studioError.value = false
+  cancelNotice.value = ''
+  const startedAt = performance.now()
+  let aborted = false
+  try {
+    const updated = await generateItemStudio(itemId, controller.signal)
+    if (controller.signal.aborted) {
+      aborted = true
+      return
+    }
+    await waitForMinimumCutoutProgress(startedAt)
+    if (controller.signal.aborted) {
+      aborted = true
+      return
+    }
+    mergeItemMedia(updated)
+  } catch (error) {
+    if (controller.signal.aborted || isAbortError(error)) {
+      aborted = true
+      cancelNotice.value = '已取消，保留当前图片。'
+      return
+    }
+    if (isUnauthorizedError(error)) return
+    studioError.value = true
+  } finally {
+    if (!aborted) await waitForMinimumCutoutProgress(startedAt)
+    if (activeAbort === controller) activeAbort = undefined
+    if (activeMode.value === 'studio') activeMode.value = 'idle'
+  }
+}
+
+function cancelStudio() {
+  if (activeMode.value !== 'studio') return
+  activeAbort?.abort()
+  activeAbort = undefined
+  activeMode.value = 'idle'
+  studioError.value = false
+  cancelNotice.value = '已取消，保留当前图片。'
+}
+
 function changePhoto() {
+  if (!item.value || isBusy.value) return
   uni.chooseImage({
     count: 1,
     sourceType: ['camera', 'album'],
     success: async (res) => {
       const file = (res.tempFiles as unknown as File[])[0]
-      if (!file || !item.value || replacing.value) return
+      if (!file || !item.value || isBusy.value) return
       const itemId = item.value.id
+      const controller = new AbortController()
+      activeAbort = controller
+      activeMode.value = 'replacePhoto'
+      studioError.value = false
+      cancelNotice.value = ''
       const startedAt = performance.now()
-      replacing.value = true
+      let aborted = false
       try {
-        const next = await replaceItemPhoto(itemId, file)
-        await waitForMinimumCutoutProgress(startedAt)
-        if (item.value?.id === next.id) {
-          item.value = {
-            ...item.value,
-            originalUri: next.originalUri,
-            cutoutUri: next.cutoutUri,
-            cutoutStatus: next.cutoutStatus,
-            canRetryCutout: next.canRetryCutout,
-          }
+        const next = await replaceItemPhoto(itemId, file, controller.signal)
+        if (controller.signal.aborted) {
+          aborted = true
+          return
         }
-      } catch {
+        await waitForMinimumCutoutProgress(startedAt)
+        if (controller.signal.aborted) {
+          aborted = true
+          return
+        }
+        mergeItemMedia(next)
+      } catch (error) {
+        if (controller.signal.aborted || isAbortError(error)) {
+          aborted = true
+          cancelNotice.value = '已取消换照，保留原来的照片。'
+          return
+        }
+        if (isUnauthorizedError(error)) return
         uni.showToast({ title: '换照失败，已保留原来的照片', icon: 'none' })
       } finally {
-        await waitForMinimumCutoutProgress(startedAt)
-        replacing.value = false
+        if (!aborted) await waitForMinimumCutoutProgress(startedAt)
+        if (activeAbort === controller) activeAbort = undefined
+        if (activeMode.value === 'replacePhoto') activeMode.value = 'idle'
       }
     },
   })
 }
 
+function cancelReplacePhoto() {
+  if (activeMode.value !== 'replacePhoto') return
+  activeAbort?.abort()
+  activeAbort = undefined
+  activeMode.value = 'idle'
+  cancelNotice.value = '已取消换照，保留原来的照片。'
+}
+
 async function retryCutout() {
-  if (!item.value || retrying.value || replacing.value) return
+  if (!item.value || isBusy.value) return
   const startedAt = performance.now()
-  retrying.value = true
+  activeMode.value = 'localRetry'
+  studioError.value = false
+  cancelNotice.value = ''
   const before = item.value
   try {
     const fresh = await retryItemCutout(before.id)
     if (item.value?.id === fresh.id && item.value.originalUri === fresh.originalUri) {
-      item.value = {
-        ...item.value,
-        cutoutUri: fresh.cutoutUri,
-        cutoutStatus: fresh.cutoutStatus,
-        canRetryCutout: fresh.canRetryCutout,
-      }
+      mergeItemMedia(fresh)
     }
-  } catch {
-    uni.showToast({ title: '无法重新去背景，请重试', icon: 'none' })
+  } catch (error) {
+    if (!isUnauthorizedError(error)) {
+      uni.showToast({ title: '无法重新去背景，请重试', icon: 'none' })
+    }
   } finally {
     await waitForMinimumCutoutProgress(startedAt)
-    retrying.value = false
+    if (activeMode.value === 'localRetry') activeMode.value = 'idle'
   }
 }
 
 async function archive() {
-  if (!item.value || archiving.value) return
+  if (!item.value || archiving.value || isBusy.value) return
   archiving.value = true
   try {
     await updateItem(item.value.id, { archived: true })
@@ -433,7 +631,101 @@ async function archive() {
   border-radius: var(--r-pill);
   background: rgba(24, 24, 27, 0.76);
   color: var(--on-brand);
-  font-size: 12px;
+  font-size: var(--fs-label);
+  font-weight: 500;
+}
+
+.guided-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.guided-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.guided-title {
+  color: var(--ink);
+  font-size: var(--fs-action);
+  font-weight: 600;
+}
+
+.guided-sub {
+  color: var(--ink-2);
+  font-size: var(--fs-label);
+  line-height: 1.4;
+}
+
+.strip-btn {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink);
+  font: 500 var(--fs-label)/1 var(--font-display);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.15s var(--ease-out), opacity 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.strip-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.strip-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.strip-btn.primary {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.strip-btn.muted {
+  color: var(--ink-3);
+  background: var(--bg);
+}
+
+.error-banner {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+}
+
+.error-text {
+  color: var(--accent);
+  font-size: var(--fs-label);
+  font-weight: 500;
+}
+
+.notice-banner {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--canvas);
+}
+
+.notice-text {
+  color: var(--ink-2);
+  font-size: var(--fs-label);
   font-weight: 500;
 }
 
@@ -586,9 +878,9 @@ async function archive() {
   font-size: var(--fs-action);
 }
 
-.info-value.accent {
-  color: var(--ink);
-  font-weight: 500;
+.info-value.muted-action {
+  color: var(--ink-3);
+  font-size: var(--fs-label);
 }
 
 .info-value::after {

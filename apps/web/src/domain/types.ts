@@ -11,6 +11,24 @@ export type Category =
 /** 去背景的处理状态 */
 export type CutoutStatus = 'pending' | 'done' | 'failed'
 
+/** 当前生效透明成图的来源 */
+export type ImageSource = 'cutout' | 'studio'
+
+export type AiProviderName = 'ark'
+
+export interface WardrobeSettings {
+  aiEnabled: boolean
+  aiProvider: AiProviderName | null
+  aiStudioDefault: boolean
+  cutoutEnabled: boolean
+}
+
+export interface RecognizeResult {
+  category: Category | null
+  matchedTagIds: string[]
+  suggestedNewTags: string[]
+}
+
 export interface Tag {
   id: string
   wardrobeId: string
@@ -30,7 +48,9 @@ export interface Item {
   /** 去背景结果。派生数据，可随时对原图重跑 */
   cutoutUri: string | null
   cutoutStatus: CutoutStatus
+  imageSource?: ImageSource
   canRetryCutout?: boolean
+  canGenerateStudio?: boolean
   /** 已移出衣橱。软删除——历史搭配仍完整展示 */
   archived: boolean
   createdAt: number

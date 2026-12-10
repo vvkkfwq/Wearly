@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { DatabaseSync } from 'node:sqlite'
 import { DB_FILENAME, openDatabase } from './db.ts'
 import { demoDirectory, prepareProductionDirectory } from './data-paths.ts'
 import { seedDemo } from './seed.ts'
@@ -79,7 +80,7 @@ test('生产迁移需要显式独立目录，生产库与演示库互拒', (t) =
   const { database } = prepareProductionDirectory(production)
   const db = openDatabase(database, 'production')
   try {
-    for (const table of ['items', 'outfits', 'outfit_items', 'wardrobes', 'tags', 'item_tags', 'outfit_tags']) {
+    for (const table of ['items', 'outfits', 'outfit_items', 'wardrobes', 'tags', 'item_tags', 'outfit_tags', 'wardrobe_settings']) {
       assert.equal(db.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count, 0)
     }
   } finally {
@@ -118,5 +119,84 @@ test('未导入演示库里已有同名标签时，首次导入复用该标签�
     assert.ok(typeof outfitLinked === 'number' && outfitLinked > 0)
   } finally {
     seeded.close()
+  }
+})
+
+test('迁移 004 从 v3 平滑升级并支持 Studio Shot 单品与 wardrobe_settings 快照备份恢复', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'wearly-migration-004-'))
+  t.after(() => rmSync(root, { force: true, recursive: true }))
+  const dataDir = join(root, 'data')
+  const photosDir = join(dataDir, 'photos')
+  const dbPath = join(dataDir, DB_FILENAME)
+  mkdirSync(photosDir, { recursive: true })
+
+  // 先手工构建一个 v3 数据库
+  const v3 = new DatabaseSync(dbPath, { enableForeignKeyConstraints: true })
+  try {
+    for (const name of ['001-initial.sql', '002-outfits.sql', '003-tags.sql']) {
+      v3.exec(readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'))
+    }
+    v3.exec("INSERT INTO app_metadata (key, value) VALUES ('environment', 'production')")
+    v3.exec("INSERT INTO wardrobes (id) VALUES ('local')")
+    v3.exec(`
+      INSERT INTO items (id, wardrobe_id, category, original_key, cutout_key, created_at, cutout_status)
+      VALUES ('v3-item', 'local', 'top', 'orig.jpg', 'cut.webp', 100, 'done')
+    `)
+    assert.equal(v3.prepare('PRAGMA user_version').get()?.user_version, 3)
+  } finally {
+    v3.close()
+  }
+
+  writeFileSync(join(photosDir, 'orig.jpg'), readFileSync(new URL('../test/photo.jpg', import.meta.url)))
+  writeFileSync(join(photosDir, 'cut.webp'), readFileSync(new URL('../seed/photos/o1.webp', import.meta.url)))
+
+  const upgraded = openDatabase(dbPath, 'production')
+  try {
+    assert.equal(upgraded.prepare('PRAGMA user_version').get()?.user_version, 4)
+    const row = upgraded.prepare("SELECT image_source, ai_profile FROM items WHERE id = 'v3-item'").get() as {
+      image_source: string
+      ai_profile: string | null
+    }
+    assert.equal(row.image_source, 'cutout')
+    assert.equal(row.ai_profile, null)
+
+    const profile = JSON.stringify({
+      colors: ['米白色'],
+      material: '棉麻',
+      fit: '宽松',
+      season: ['spring'],
+      style: ['通勤'],
+      summary: '米白色棉麻衬衫',
+    })
+    upgraded.prepare(
+      "UPDATE items SET image_source = 'studio', ai_profile = ? WHERE id = 'v3-item'",
+    ).run(profile)
+    upgraded.prepare(
+      "INSERT INTO wardrobe_settings (wardrobe_id, ai_studio_default, updated_at) VALUES ('local', 0, 200)",
+    ).run()
+  } finally {
+    upgraded.close()
+  }
+
+  const snapshot = join(root, 'snapshot')
+  const restored = join(root, 'restored')
+  backup(dataDir, snapshot)
+  restore(snapshot, restored)
+  const recovered = openDatabase(join(restored, DB_FILENAME), 'production')
+  try {
+    const item = recovered.prepare("SELECT image_source, ai_profile FROM items WHERE id = 'v3-item'").get() as {
+      image_source: string
+      ai_profile: string | null
+    }
+    assert.equal(item.image_source, 'studio')
+    assert.equal(JSON.parse(item.ai_profile!).summary, '米白色棉麻衬衫')
+    const setting = recovered.prepare("SELECT ai_studio_default, updated_at FROM wardrobe_settings WHERE wardrobe_id = 'local'").get() as {
+      ai_studio_default: number
+      updated_at: number
+    }
+    assert.equal(setting.ai_studio_default, 0)
+    assert.equal(setting.updated_at, 200)
+  } finally {
+    recovered.close()
   }
 })

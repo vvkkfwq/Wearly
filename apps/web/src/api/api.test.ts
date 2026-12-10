@@ -1,14 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { generateItemStudio, previewStudioShot, recognizeItem } from './ai'
 import { getSession, login, logout } from './auth'
 import { ApiError, setUnauthorizedHandler } from './http'
-import { createItem, getItem, listItems, replaceItemPhoto, updateItem } from './items'
+import { createItem, getItem, listItems, previewItemCutout, replaceItemPhoto, updateItem } from './items'
 import { createOutfit, deleteOutfit, getOutfit, updateOutfit } from './outfits'
+import { getSettings, updateSettings } from './settings'
 import { createTag, deleteTag, listTags, renameTag } from './tags'
 import { conflictsWith } from '@/domain/categories'
 import { sortOutfits } from '@/domain/sortOutfits'
 
+const normalizeImageMock = vi.fn(async () => new Blob(['jpeg'], { type: 'image/jpeg' }))
 vi.mock('@/domain/normalizeImage', () => ({
-  normalizeImage: async () => new Blob(['jpeg'], { type: 'image/jpeg' }),
+  normalizeImage: (...args: unknown[]) => normalizeImageMock(...(args as [])),
 }))
 
 function stubFetch(...responses: Response[]) {
@@ -20,6 +23,8 @@ function stubFetch(...responses: Response[]) {
 
 afterEach(() => {
   setUnauthorizedHandler(null)
+  normalizeImageMock.mockReset()
+  normalizeImageMock.mockImplementation(async () => new Blob(['jpeg'], { type: 'image/jpeg' }))
   vi.unstubAllGlobals()
 })
 
@@ -65,6 +70,94 @@ describe('单品 HTTP 客户端', () => {
     const [create, patch] = fetchMock.mock.calls
     expect((create[1]?.body as FormData).get('tagIds')).toBe(JSON.stringify(['t1', 't2']))
     expect(patch[1]?.body).toBe(JSON.stringify({ tagIds: ['t1'] }))
+  })
+
+  it('创建单品支持携带 studioPreviewToken 与 newTagNames，换照支持在 normalizeImage 后检测 AbortSignal', async () => {
+    const fetchMock = stubFetch(Response.json({ id: 'item' }, { status: 201 }))
+    await createItem({
+      jpeg: new Blob(['jpeg'], { type: 'image/jpeg' }),
+      category: 'outer',
+      studioPreviewToken: 'tok-abc',
+      newTagNames: ['法式', '叠穿'],
+    })
+    const form = fetchMock.mock.calls[0][1]?.body as FormData
+    expect(form.get('studioPreviewToken')).toBe('tok-abc')
+    expect(form.get('newTagNames')).toBe(JSON.stringify(['法式', '叠穿']))
+
+    const controller = new AbortController()
+    normalizeImageMock.mockImplementationOnce(async () => {
+      controller.abort()
+      return new Blob(['jpeg'], { type: 'image/jpeg' })
+    })
+    await expect(replaceItemPhoto('item', new Blob(), controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    // 压缩完成后已中止，绝不再发出 PUT /photo 网络请求
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('设置与 AI HTTP 客户端', () => {
+  it('读写设置并解析二进制预览接口的 JSON 错误码', async () => {
+    const fetchMock = stubFetch(
+      Response.json({ aiEnabled: true, aiProvider: 'ark', aiStudioDefault: true, cutoutEnabled: true }),
+      Response.json({ aiEnabled: true, aiProvider: 'ark', aiStudioDefault: false, cutoutEnabled: true }),
+      Response.json({ error: 'cutout_busy' }, { status: 503 }),
+      Response.json({ error: 'ai_busy' }, { status: 503 }),
+    )
+    await expect(getSettings()).resolves.toEqual({
+      aiEnabled: true, aiProvider: 'ark', aiStudioDefault: true, cutoutEnabled: true,
+    })
+    await expect(updateSettings({ aiStudioDefault: false })).resolves.toMatchObject({ aiStudioDefault: false })
+    expect(fetchMock.mock.calls[1]).toEqual([
+      '/api/settings',
+      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ aiStudioDefault: false }) }),
+    ])
+
+    const controller = new AbortController()
+    await expect(previewItemCutout(new Blob(['jpeg']), controller.signal)).rejects.toMatchObject({
+      status: 503,
+      code: 'cutout_busy',
+    })
+    await expect(previewStudioShot(new Blob(['jpeg']), { signal: controller.signal })).rejects.toMatchObject({
+      status: 503,
+      code: 'ai_busy',
+    })
+  })
+
+  it('支持棚拍预览令牌校验、识图与详情页棚拍生成', async () => {
+    const studioHeaders = new Headers({ 'Content-Type': 'image/webp', 'X-Wearly-Studio-Token': 'studio-tok-1' })
+    const fetchMock = stubFetch(
+      new Response(new Blob(['webp'], { type: 'image/webp' }), { status: 200, headers: studioHeaders }),
+      new Response(new Blob(['webp'], { type: 'image/webp' }), { status: 200 }),
+      Response.json({ category: 'outer', matchedTagIds: ['t1'], suggestedNewTags: ['法式'] }),
+      Response.json({ id: 'i1', imageSource: 'studio', canGenerateStudio: true }),
+    )
+    const controller = new AbortController()
+    const preview = await previewStudioShot(new Blob(['jpeg']), { category: 'outer', signal: controller.signal })
+    expect(preview.studioToken).toBe('studio-tok-1')
+    const [studioCall] = fetchMock.mock.calls
+    expect(studioCall[0]).toBe('/api/ai/studio-preview')
+    expect((studioCall[1]?.body as FormData).get('category')).toBe('outer')
+    expect(studioCall[1]?.signal).toBe(controller.signal)
+
+    // 缺少 X-Wearly-Studio-Token 视为上游失败
+    await expect(previewStudioShot(new Blob(['jpeg']), { signal: controller.signal })).rejects.toMatchObject({
+      status: 502,
+      code: 'ai_failed',
+    })
+
+    await expect(recognizeItem(new Blob(['jpeg']), controller.signal)).resolves.toEqual({
+      category: 'outer',
+      matchedTagIds: ['t1'],
+      suggestedNewTags: ['法式'],
+    })
+    await expect(generateItemStudio('i1', controller.signal)).resolves.toMatchObject({
+      id: 'i1',
+      imageSource: 'studio',
+    })
+    expect(fetchMock.mock.calls[3]).toEqual([
+      '/api/items/i1/studio',
+      { method: 'POST', signal: controller.signal },
+    ])
   })
 })
 
