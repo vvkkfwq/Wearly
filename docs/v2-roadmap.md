@@ -79,7 +79,7 @@
 - 在 `apps/api/src/ai/` 建立轻量 2 方法 `AiProvider` 接口（默认接入火山方舟原生透明棚拍 `doubao-seedream-5-5-261028` 与视觉识图 `doubao-seed-2-1-lite-260915`）及 `sharp` RGBA 后处理（`alpha >= 16` 紧裁剪 + 5% 留白 + 1280px WebP）、Studio(2)/Vision(4) 独立信号量、16 槽位带 `inUse` 锁预览缓存与全链路断连取消保护。
 - 放开 `compose.yaml` 中 `api` 的 `edge` 出网权限（不暴露端口，保持 `cutout` 仅 `private` 内网），同时支持无本地 `cutout` 时单独运行轨道 B。
 - 数据库迁移 `004-ai-studio.sql` 新增 `items.image_source`、`items.ai_profile` 与 `wardrobe_settings` 表。
-- 前端落地独立设置页、衣橱/搭配顶栏设置按钮与右下角悬浮胶囊 FAB，以及录入页与详情页的方案 C 交互（定向重生成、暖灰 AI 识图建议横幅、延迟原子新建标签、全程可取消、失败不丢旧图）。
+- 前端落地独立设置页、衣橱/搭配杂志风顶栏（30px 衬线体 `Wearly` + 英文日期副行 + 右上角设置按钮）与底栏居中微突出立体「`＋`」按钮（预留后续 Agent 中央入口位），以及精简后的录入页与详情页方案 C 交互（统一 36px 胶囊、定向重生成与本地重抠/退出登录二次确认、全站左红右白防误触弹窗、标签弹窗草稿态保存、采纳后收起识图建议条、延迟原子新建标签、全程可取消且失败不丢旧图）。
 
 ---
 
@@ -109,5 +109,5 @@
   - 落地 `apps/cutout` 升级（640px `quality=92` 透明 WebP、向量化孤岛清理、6 步测地边缘去溢色、不改主体原色、关闭 ORT 持久化 arena + Linux `malloc_trim(0)`）与 `apps/api` 1024px 原图 `.jpg` 双文件独占落盘/回滚、`30s` 超时及新单品重跑去背景链路。
   - 通过两轮 Codex 严格 Review（零 P0/P1）及全栈测试（`apps/cutout` 8 项、`apps/api` 10 项、`apps/web` 44 项 + type-check + build 全部通过）；本机无 Docker，剩余「Linux 目标容器镜像构建与连续推理内存验收」留待部署 4C4G 主机时复验。
 - **2026-12-10（Stage 2B 落地闭环）**：
-  - 完成 Stage 2B（Issue #1）：数据库迁移 `004-ai-studio.sql`、`apps/api/src/ai/` 火山方舟原生透明棚拍与识图模块、`sharp` 1280px 透明 WebP 后处理、独立信号量与全链路断连取消（含 `fsync` 窗口防幽灵写入）、设置页、顶栏设置入口 + 悬浮 FAB，以及录入页/详情页方案 C 闭环。
+  - 完成 Stage 2B（Issue #1）：数据库迁移 `004-ai-studio.sql`、`apps/api/src/ai/` 火山方舟原生透明棚拍与识图模块、`sharp` 1280px 透明 WebP 后处理、独立信号量与全链路断连取消（含 `fsync` 窗口防幽灵写入）、设置页、顶栏设置入口与底栏居中微突出立体「`＋`」按钮，以及录入页/详情页精简版方案 C 闭环（全站二次确认左红右白防误触与标签草稿态保存）。
   - macOS 本地 `apps/api`（20 项含假 Ark 服务真实 HTTP/SQLite/磁盘集成测试）与 `apps/web`（53 项 + `vue-tsc` + `uni build`）全部通过；目标 4 核 4 GB Linux Docker 主机镜像构建（`sharp` glibc 预编译包）、`api` 经 `edge` 出网及真实内存表现留待目标容器实机复验。

@@ -44,6 +44,8 @@ API 开发命令读取 `apps/api/.env.development`，H5 开发服务读取 `apps
 | `WEARLY_AI_IMAGE_MODEL` | 可选，默认 `doubao-seedream-5-5-261028`（原生透明 PNG 棚拍模型）。 |
 | `WEARLY_AI_VISION_MODEL` | 可选，默认 `doubao-seed-2-1-lite-260915`（视觉识图与语义画像模型）。 |
 
+> **取消与计费边界**：在录入页或详情页中途取消 AI 棚拍图/换照请求时，前端会立即结束等待，后端会中止上游请求、释放并发槽并保证零写盘与零改库；但一旦推理已到达云端（如火山方舟），该次调用仍可能按上游计费规则计费。
+
 ```sh
 npm --prefix apps/api ci --omit=dev
 npm --prefix apps/api run migrate

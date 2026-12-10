@@ -73,7 +73,7 @@ git rev-parse --short HEAD
 )
 ```
 
-然后在服务器上将部署配置复制到新目录。如果从旧版升级，请同步编辑 `$HOME/wearly.next/.env` 补上 `WEARLY_PASSCODE`（或 `WEARLY_PASSCODE_HASH='scrypt:...'`）。下面的命令构建前端和 API，沿用已运行的抠图镜像。如果改了抠图的运行代码、镜像或依赖，将 `cutout` 一起加到 `build` 命令。
+然后在服务器上将部署配置复制到新目录。如果从旧版升级，请同步编辑 `$HOME/wearly.next/.env` 补上 `WEARLY_PASSCODE`（或 `WEARLY_PASSCODE_HASH='scrypt:...'`）；若需启用轨道 B（Stage 2B），同时补充 `WEARLY_AI_API_KEY`。下面的命令构建前端和 API，沿用已运行的抠图镜像（从 v0.3.0 升级到含 Stage 2B 的版本会执行数据库迁移 `004`，且因 `api` 引入 `sharp` 并新增 `edge` 出网，必须重建 `web` 和 `api` 容器，`cutout` 无需重建）。如果改了抠图的运行代码、镜像或依赖，将 `cutout` 一起加到 `build` 命令。
 
 ```sh
 cd "$HOME/wearly" &&
