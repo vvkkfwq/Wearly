@@ -6,7 +6,7 @@
 - **生图管线**：调用 `doubao-seedream-5-5-261028`（`background: "transparent"`、`output_format: "png"`、`watermark: false`，采用保留收腰弧度与设计抽褶、禁止脑补领标的微立体平铺 Prompt），在 `apps/api` 内通过 `sharp` 执行 `alpha ≥ 16` 紧裁边、四边 5% 透明留白并编码为 **`1280px` `quality=95` 透明 WebP**（9 图实测均值 ~178 KiB），**完全绕过本地 `apps/cutout` 的 `2.2–2.4 GiB` CPU 推理内存峰值**，即便未配置 `WEARLY_CUTOUT_URL` 也可独立运行轨道 B；
 - **视觉识图与标注**：调用 `doubao-seed-2-1-lite-260915`（显式传入 `thinking: {"type": "disabled"}` + 严格 `json_schema`），并发输出 7 预设品类、优先复用的衣橱标签（新建议 `≤ 3` 个）及隐藏 `ai_profile`（实测均耗时约 2.9s、单次约 ¥0.004）。
 - **录入流预览令牌与原子标签入库**：`POST /api/ai/studio-preview` 将生成的透明 WebP 按 `previewToken`（绑定 `wardrobeId` + `sha256(originalJpeg)`，TTL 20 分钟、容量上限 16，写盘期间加 `inUse` 锁防并发双击重入）暂存服务端内存；`POST /api/ai/recognize` 提取的隐藏 `ai_profile` 亦按 `(wardrobeId, sha256(originalJpeg))` 在服务端暂存而不经前端回传；`POST /api/items` 按是否携带 `studioPreviewToken` 推导成图来源，校验哈希后直接落盘预览产物、绝不二次调云端生图（过期返回 `studio_preview_expired`），并在同一 `BEGIN IMMEDIATE` 事务内原子创建或按 `name_norm` 幂等复用 `newTagNames` 防止孤立标签污染。
-- **详情页同步执行与严格取消语义**：`POST /api/items/:id/studio` 与开启 `ai_studio_default` 时的 `PUT /api/items/:id/photo`（换照同步清空旧 `ai_profile = NULL`，不做后台异步回填）均采用同步请求模型（不与 `cutouts.ts` 争抢 `cutout_status = 'pending'`）；录入预览、详情重生成与详情换照三处均支持用户主动取消，后端区分客户端断连（`res.on('close')` 且 `!res.writableEnded`，静默结束）与上游超时（返回 `504 ai_timeout`），立即中止上游请求、释放生图并发槽（单实例上限 2），并在落盘及 `publish` 回调内 SQL 更新前复查 `signal.aborted`，彻底避免失败或取消后覆盖旧 `cutout_key` / `original_key`。
+- **详情页同步执行与严格取消语义**：`POST /api/items/:id/studio` 与开启 `ai_studio_default` 时的 `PUT /api/items/:id/photo`（换照同步清空旧 `ai_profile = NULL`，不做后台异步回填）均采用同步请求模型（不与 `cutouts.ts` 争抢 `cutout_status = 'pending'`）；录入保存/预览、详情重生成与详情换照均支持用户主动取消，后端区分客户端断连（`res.on('close')` 且 `!res.writableEnded`，静默结束）与上游超时（返回 `504 ai_timeout`），中止上游请求并在原生 `sharp` 后处理退出后释放生图并发槽（单实例上限 2），同时在落盘及 `publish` 回调内 SQL 提交前复查 `signal.aborted`，确保提交前断连自动回滚数据库、清理本次新建文件且不覆盖旧 `cutout_key` / `original_key`（若取消恰逢服务端已完成提交，前端重查并以服务端真值为准）。
 
 ## Considered Options
 
@@ -29,4 +29,4 @@
 - 未配置云端 API Key 时：设置开关置灰不可开启，录入与详情页保留低权重不可用 AI 入口（点击时提示「请先配置 AI Key」），后台自动识别静默不触发且不展示错误条，系统平滑退化为纯轨道 A。
 - 宿主机 `.env` 采用 Provider 无关变量集（`WEARLY_AI_API_KEY` 唯一必填，可选 `WEARLY_AI_PROVIDER` 默认 `ark`、`WEARLY_AI_BASE_URL`、`WEARLY_AI_IMAGE_MODEL`、`WEARLY_AI_VISION_MODEL`）；`compose.yaml` 为 `api` 增加 `edge` 网络出网（不映射宿主机端口），`cutout` 保持 `private` 内网隔离；云端生图超时 `60s`、识图超时 `20s`、**Studio Shot** 产物校验上限 `2 MiB`。
 - `wardrobe_settings.ai_studio_default` 默认为开启（无行即视为 `true`），未配 Key 时前端展示置灰关闭且不向库内写入 `0`，保证后续配置 Key 重启后自动默认启用。
-- 用户中途取消 AI 生图会立即结束前端等待、释放服务端并发名额并阻止落盘覆写，但云端服务商（火山方舟）对已启动推理仍可能计费。
+- 用户中途取消 AI 生图会立即结束前端等待、中止上游请求并在原生 `sharp` 后处理退出后释放服务端并发名额，提交前断连自动回滚数据库并清理新文件（若取消恰逢服务端已提交则重查同步最新状态），但云端服务商（火山方舟）对已启动推理仍可能计费。

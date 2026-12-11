@@ -32,7 +32,8 @@
 | --- | --- |
 | H5 / Caddy | 在无痕窗口访问首页应自动进入口令登录页，未登录访问 `/api/items` 和照片直链应返回 `401`；`/apple-touch-icon.png` 和 `/manifest.webmanifest` 应直接返回 `200`，支持手机「添加到主屏幕」。输入口令后两台手机应看到同一个衣橱，且重启主屏 App 后保持登录。 |
 | 衣橱 API | 第一次登录的衣橱为空。用一台手机完成录入，另一台能看到单品和照片。`docker compose restart api` 后无需重新登录，照片内容仍可读。打开顶栏右上角设置页，确认脱敏 AI 状态与「录入默认生成棚拍图」开关（未配 Key 时显示未配置且置灰，配置 Key 后自动开启）。 |
-| 抠图服务 | `docker compose ps` 中 `cutout` 应显示 `healthy`。录入时看到照片预览自动变为透明成图，保存后在单品详情页可执行「重新去背景」。停掉 `cutout` 后用一张新的照片试录，失败时应保留原有数据且不新增单品。运行 `docker compose start cutout` 恢复服务后，在原页面重试。 |
+| 抠图服务 | `docker compose ps` 中 `cutout` 应显示 `healthy`。关闭默认棚拍或未配 AI Key 时，录入预览应自动变为透明成图，保存后在单品详情页「单品操作」菜单可执行「重新去背景」。停掉 `cutout` 后用一张新照片试录，失败时应保留原有数据且不新增单品。运行 `docker compose start cutout` 恢复服务后，在原页面重试。 |
+| AI 棚拍与识图（可选） | 在 `.env` 配置 `WEARLY_AI_API_KEY` 并重建 `api` 后，设置页显示已就绪且默认开启「录入默认生成棚拍图」。录入上身照或单品实拍时可经 `edge` 正常出网生成 1280px 透明棚拍图并给出品类/标签建议，中途取消不产生脏数据；在单品详情页可执行棚拍生成/重生成并观察 4 GB 主机并发内存表现。 |
 
 遇到启动问题，用 `sudo docker compose logs --tail=100 web api cutout` 查看日志。容器启动后，用手机访问公网域名，确认 DNS、HTTPS 证书和登录都正常。
 
