@@ -57,7 +57,7 @@
      - **路径 1（选定 · 原生透明 PNG 直出）**：`doubao-seedream-5-5-261028`（`background: "transparent"` + 微立体收腰 Prompt v2，保留腰线/抽褶并禁脑补领标），实测 11/11 返回真 RGBA（边缘透明率 ≥ 99.99%）、耗时 ~16.5s、单次约 ¥0.30，经紧裁边与 5% 留白编码为 **`1280px` `quality=95` 透明 WebP**（均值 ~178 KiB），**彻底绕过本地 IS-Net 2.2–2.4 GiB 推理内存峰值**；
      - **路径 2（淘汰 · 两阶段纯色底去底）**：`doubao-seedream-5-0-flash-260915` + 本地 `apps/cutout`（均耗时 ~16.0s、约 ¥0.22/张），不仅未省内存且存在投影灰边、浅色镂空/花边失真及逆光多件同框抓错主体问题；
      - **视觉识图与标注（选定）**：`doubao-seed-2-1-lite-260915`（**必须**关闭默认思考链 `thinking: {"type": "disabled"}` + `json_schema` 严格模式），9/9 Schema 与 7 品类命中、0 思考 token、均耗时 2.92s、单次约 ¥0.004。
-2. **Step 2B（工程落地闭环，Issue #1–#6 已完成并通过双轮 Codex 复核）**：
+2. **Step 2B（工程落地闭环，Issue #1–#6 已完成并随 `v0.4.0` 发布）**：
    - 建立 `apps/api/src/ai/` 统一 2 方法 `AiProvider` 接口与配置检测（未配 Key 时平滑退化，前端低权重保留入口并提示配置 AI Key，无本地 Cutout 时支持独立运行轨道 B）；放开 `compose.yaml` 中 `api` 经 `edge` 出网（不暴露宿主机端口，`cutout` 仍仅在 `private` 内网）；
    - 新增 SQLite 迁移 `004-ai-studio.sql`，扩展 `items.image_source`、`items.ai_profile` 与 `wardrobe_settings` 表，落地 Studio(2)/Vision(4) 独立信号量、真 LRU + `inUse` 锁预览缓存、提交前断连回滚与孤儿文件清理、后台抠图重试代次隔离与 `SIGTERM` 排空保护；
    - 新增轻量设置页 `/pages/settings/index`（未来演进为账号页）：入口位于「衣橱」「搭配」杂志风顶栏右上角（30px 衬线体 `Wearly` + 英文日期副行），主新建入口升级为底栏居中微突出立体「`＋`」按钮（预留后续穿搭 Agent 中央入口位）；设置页展示脱敏 AI 状态、「录入默认生成棚拍图」开关（配置 Key 后默认开启）与口令退出登录；

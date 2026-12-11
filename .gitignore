@@ -27,3 +27,6 @@ dist
 
 # Temporary research outputs
 exa-results/
+
+# Local Impeccable tool state
+.impeccable/

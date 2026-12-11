@@ -70,8 +70,8 @@ U2NET_HOME="$PWD/.models" OMP_NUM_THREADS=2 uv run --locked python -m unittest d
 在装了 Docker 的机器上，从仓库根目录执行。构建时会根据锁文件安装依赖并下载模型，容器启动时直接读取镜像内的模型。
 
 ```sh
-docker build -t wearly-cutout:0.2.0 apps/cutout
-docker run --rm --name wearly-cutout -p 127.0.0.1:7000:7000 wearly-cutout:0.2.0
+docker build -t wearly-cutout:latest apps/cutout
+docker run --rm --name wearly-cutout -p 127.0.0.1:7000:7000 wearly-cutout:latest
 ```
 
 用上面的 `curl` 命令验收容器。抠图服务只供 Wearly API 调用。同机运行时走回环地址。若两者都在容器里，接到同一个私有网络，由 API 使用容器名访问。

@@ -60,12 +60,6 @@
         "navigationBarTitleText": "登录",
         "navigationStyle": "custom"
       }
-    },
-    {
-      "path": "pages/dev/puzzle",
-      "style": {
-        "navigationBarTitleText": "拼图预览"
-      }
     }
   ],
   "tabBar": {

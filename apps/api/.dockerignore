@@ -3,6 +3,6 @@
 !package-lock.json
 !src/
 !src/**
-src/*.test.ts
+src/**/*.test.ts
 !migrations/
 !migrations/**
