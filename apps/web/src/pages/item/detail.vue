@@ -13,7 +13,7 @@
         <view class="hero-pad">
           <GarmentImage :item="item" />
         </view>
-        <CutoutProgress v-if="isBusy" :label="progressLabel" />
+        <CutoutProgress v-if="showProgress" :label="progressLabel" />
         <view v-if="item.archived" class="archived-pill">已移出衣橱</view>
       </view>
 
@@ -26,7 +26,7 @@
           <text v-if="!settings.aiEnabled" class="guided-sub">
             请先在服务端配置 AI Key 以生成棚拍图
           </text>
-          <text v-else-if="activeMode === 'studio'" class="guided-sub">
+          <text v-else-if="workState.canCancel && workState.mode === 'studio'" class="guided-sub">
             正在按「{{ categoryLabel(item.category) }}」生成棚拍图，可随时取消
           </text>
           <text v-else-if="item.imageSource !== 'studio'" class="guided-sub">
@@ -34,7 +34,7 @@
           </text>
         </view>
         <component
-          v-if="activeMode === 'studio'"
+          v-if="workState.canCancel && workState.mode === 'studio'"
           :is="'button'"
           type="button"
           class="strip-btn"
@@ -55,11 +55,11 @@
         </component>
       </view>
 
-      <view v-if="studioError" class="error-banner" role="alert">
+      <view v-if="workState.studioError" class="error-banner" role="alert">
         <text class="error-text">棚拍图生成失败，已保留原有成图，可随时重试。</text>
       </view>
-      <view v-else-if="cancelNotice" class="notice-banner" role="status">
-        <text class="notice-text">{{ cancelNotice }}</text>
+      <view v-else-if="workState.cancelNotice" class="notice-banner" role="status">
+        <text class="notice-text">{{ workState.cancelNotice }}</text>
       </view>
 
       <view class="action-row">
@@ -75,7 +75,7 @@
           用这件搭配
         </component>
         <component
-          v-if="activeMode === 'replacePhoto'"
+          v-if="workState.canCancel && workState.mode === 'replacePhoto'"
           :is="'button'"
           type="button"
           class="secondary-cta"
@@ -156,7 +156,7 @@
       :title="popupTitle"
       :confirm-label="popupConfirmLabel"
       :message="popupMessage"
-      :busy="archiving || activeMode === 'localRetry'"
+      :busy="archiving || localRetryBusy"
       @confirm="onPopupConfirm"
     >
       <div v-if="panel === 'category'" class="popup-choices categories">
@@ -212,6 +212,11 @@ import { getSettings } from '@/api/settings'
 import { listTags } from '@/api/tags'
 import { CATEGORIES, categoryLabel } from '@/domain/categories'
 import { waitForMinimumCutoutProgress } from '@/domain/cutoutProgress'
+import {
+  createDetailWorkController,
+  createInitialDetailWorkState,
+  type DetailWorkState,
+} from '@/domain/detailWork'
 import { resolveTags } from '@/domain/tags'
 import { useCutoutPolling } from '@/domain/useCutoutPolling'
 import CatalogPopup from '@/components/CatalogPopup.vue'
@@ -221,8 +226,6 @@ import GarmentImage from '@/components/GarmentImage.vue'
 import OutfitCard from '@/components/OutfitCard.vue'
 import TagPickerPopup from '@/components/TagPickerPopup.vue'
 import { effectiveAiStudioDefault, type Category, type Item, type Outfit, type Tag, type WardrobeSettings } from '@/domain/types'
-
-type DetailWorkMode = 'idle' | 'studio' | 'replacePhoto' | 'localRetry'
 
 const id = ref('')
 const item = ref<Item | null>(null)
@@ -237,10 +240,16 @@ const tagsFailed = ref(false)
 let tagsVersion = 0
 const tagPickerOpen = ref(false)
 const savingTags = ref(false)
-const activeMode = ref<DetailWorkMode>('idle')
-const studioError = ref(false)
-const cancelNotice = ref('')
-let activeAbort: AbortController | undefined
+const workState = ref<DetailWorkState>(createInitialDetailWorkState())
+const localRetryBusy = ref(false)
+const workController = createDetailWorkController({
+  waitMinProgress: waitForMinimumCutoutProgress,
+  isAbortError,
+  isUnauthorizedError,
+  onStateChange: (next) => {
+    workState.value = next
+  },
+})
 
 const usedIn = ref<Outfit[]>([])
 const itemsById = ref(new Map<string, Item>())
@@ -248,13 +257,17 @@ const popupOpen = ref(false)
 const panel = ref<'menu' | 'category' | 'regenerateStudio' | 'retryCutout' | 'archive'>('category')
 const archiving = ref(false)
 
+const showProgress = computed(() =>
+  workState.value.overlayMode !== null || localRetryBusy.value || item.value?.cutoutStatus === 'pending',
+)
+
 const isBusy = computed(() =>
-  activeMode.value !== 'idle' || item.value?.cutoutStatus === 'pending',
+  workState.value.mode !== 'idle' || showProgress.value,
 )
 
 const progressLabel = computed(() => {
-  if (activeMode.value === 'studio') return '正在生成 AI 棚拍图…'
-  if (activeMode.value === 'replacePhoto' && effectiveAiStudioDefault(settings.value)) {
+  if (workState.value.overlayMode === 'studio') return '正在生成 AI 棚拍图…'
+  if (workState.value.overlayMode === 'replacePhoto' && effectiveAiStudioDefault(settings.value)) {
     return '正在生成 AI 棚拍图…'
   }
   return '正在本地去背景…'
@@ -333,8 +346,7 @@ onLoad((query) => {
 onShow(load)
 
 onUnload(() => {
-  activeAbort?.abort()
-  activeAbort = undefined
+  workController.dispose()
 })
 
 useCutoutPolling(() => item.value?.cutoutStatus === 'pending', async (isCurrent) => {
@@ -480,70 +492,43 @@ async function selectCategory(category: Category) {
   }
 }
 
-async function runAbortableWork(
+function runAbortableWork(
   mode: 'studio' | 'replacePhoto',
   cancelMessage: string,
   task: (signal: AbortSignal) => Promise<Item>,
   onFailure: () => void,
 ) {
-  const controller = new AbortController()
-  activeAbort = controller
-  activeMode.value = mode
-  studioError.value = false
-  cancelNotice.value = ''
-  const startedAt = performance.now()
-  let aborted = false
-  try {
-    const updated = await task(controller.signal)
-    if (controller.signal.aborted || activeAbort !== controller) {
-      aborted = true
-      return
-    }
-    await waitForMinimumCutoutProgress(startedAt)
-    if (controller.signal.aborted || activeAbort !== controller) {
-      aborted = true
-      return
-    }
-    mergeItemMedia(updated)
-  } catch (error) {
-    if (controller.signal.aborted || isAbortError(error)) {
-      aborted = true
-      if (activeAbort === controller) {
-        cancelNotice.value = cancelMessage
-      }
-      return
-    }
-    if (activeAbort !== controller || isUnauthorizedError(error)) return
-    onFailure()
-  } finally {
-    if (!aborted && activeAbort === controller) {
-      await waitForMinimumCutoutProgress(startedAt)
-    }
-    if (activeAbort === controller) {
-      activeAbort = undefined
-      activeMode.value = 'idle'
-    }
-  }
+  const current = item.value
+  if (!current) return
+  const itemId = current.id
+  void workController.run({
+    mode,
+    cancelMessage,
+    committedAfterCancelNotice: '取消晚于服务端保存，已同步最新成图。',
+    before: {
+      originalUri: current.originalUri,
+      cutoutUri: current.cutoutUri,
+      imageSource: current.imageSource,
+    },
+    task,
+    fetchItem: () => getItem(itemId),
+    onSuccess: (updated) => mergeItemMedia(updated),
+    onFailure,
+  })
 }
 
 function cancelActiveWork(notice: string) {
-  if (activeMode.value !== 'studio' && activeMode.value !== 'replacePhoto') return
-  const controller = activeAbort
-  activeAbort = undefined
-  controller?.abort()
-  activeMode.value = 'idle'
-  studioError.value = false
-  cancelNotice.value = notice
+  workController.cancel(notice)
 }
 
 function startGenerateStudio() {
   if (!item.value || isBusy.value) return
   const itemId = item.value.id
-  void runAbortableWork(
+  runAbortableWork(
     'studio',
     '已取消，保留当前图片。',
     (signal) => generateItemStudio(itemId, signal),
-    () => { studioError.value = true },
+    () => { workController.setStudioError(true) },
   )
 }
 
@@ -583,9 +568,8 @@ function changePhoto() {
 async function retryCutout() {
   if (!item.value || isBusy.value) return
   const startedAt = performance.now()
-  activeMode.value = 'localRetry'
-  studioError.value = false
-  cancelNotice.value = ''
+  localRetryBusy.value = true
+  workController.clearNotice()
   const before = item.value
   try {
     const fresh = await retryItemCutout(before.id)
@@ -598,7 +582,7 @@ async function retryCutout() {
     }
   } finally {
     await waitForMinimumCutoutProgress(startedAt)
-    if (activeMode.value === 'localRetry') activeMode.value = 'idle'
+    localRetryBusy.value = false
   }
 }
 

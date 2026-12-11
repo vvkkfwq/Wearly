@@ -8,13 +8,33 @@
         <text class="upload-title">拍摄或导入衣物照片</text>
         <text class="upload-sub">
           {{
-            effectiveAiStudioDefault(settings)
-              ? '自动生成影棚平铺图并识别品类标签，上身照也适用'
-              : '自动去除背景，支持同时选择品类与标签'
+            settingsStatus === 'loading'
+              ? '正在读取衣橱设置…'
+              : settingsStatus === 'failed'
+                ? '暂时无法读取衣橱设置，请重试后再录入'
+                : effectiveAiStudioDefault(settings)
+                  ? '自动生成影棚平铺图并识别品类标签，上身照也适用'
+                  : '自动去除背景，支持同时选择品类与标签'
           }}
         </text>
-        <component :is="'button'" type="button" class="catalog-action upload-btn" @click="pickPhoto">
-          拍照或选照片
+        <component
+          v-if="settingsStatus === 'failed'"
+          :is="'button'"
+          type="button"
+          class="catalog-action upload-btn"
+          @click="retryLoadSettings"
+        >
+          重试读取设置
+        </component>
+        <component
+          v-else
+          :is="'button'"
+          type="button"
+          class="catalog-action upload-btn"
+          :disabled="!settingsReady"
+          @click="pickPhoto"
+        >
+          {{ settingsReady ? '拍照或选照片' : '读取设置中…' }}
         </component>
       </view>
     </view>
@@ -49,7 +69,17 @@
           <text class="guided-sub">{{ stripSubtitle }}</text>
         </view>
         <view class="strip-actions">
-          <template v-if="isProcessing">
+          <template v-if="settingsStatus === 'loading'">
+            <component :is="'button'" type="button" class="strip-btn muted" disabled>
+              读取中…
+            </component>
+          </template>
+          <template v-else-if="settingsStatus === 'failed'">
+            <component :is="'button'" type="button" class="strip-btn primary" @click="retryLoadSettings">
+              重试设置
+            </component>
+          </template>
+          <template v-else-if="isProcessing">
             <template v-if="preview.activeWork === 'studio'">
               <component
                 v-if="settings.cutoutEnabled && !preview.priorReady"
@@ -75,7 +105,7 @@
               :is="'button'"
               type="button"
               class="strip-btn muted"
-              :disabled="saving"
+              :disabled="saving || !settingsReady"
               @click="onStudioAction"
             >
               AI 转为棚拍图
@@ -87,7 +117,7 @@
               :is="'button'"
               type="button"
               class="strip-btn"
-              :disabled="saving"
+              :disabled="saving || !settingsReady"
               @click="switchToLocalCutout"
             >
               改用本地抠图
@@ -96,7 +126,7 @@
               :is="'button'"
               type="button"
               class="strip-btn primary"
-              :disabled="saving"
+              :disabled="saving || !settingsReady"
               @click="onStudioAction"
             >
               {{ studioBtnLabel }}
@@ -277,8 +307,10 @@ import { listTags } from '@/api/tags'
 import {
   adoptAiRecognition,
   beginPreviewWork,
+  canAutoDispatchPreview,
   cancelPreviewWork,
   canSavePreview,
+  createCaptureSettingsLoader,
   createInitialPreviewMachine,
   finishPreviewFailure,
   finishPreviewSuccess,
@@ -288,6 +320,7 @@ import {
   startNewPhoto,
   toggleSuggestedNewTag,
   type CapturePreviewMachine,
+  type CaptureSettingsSnapshot,
 } from '@/domain/captureState'
 import { CATEGORIES, categoryLabel } from '@/domain/categories'
 import { waitForMinimumCutoutProgress } from '@/domain/cutoutProgress'
@@ -298,14 +331,23 @@ import { effectiveAiStudioDefault, type Category, type ImageSource, type Tag, ty
 
 type Shot = { url: string; jpeg: Promise<Blob> }
 
-const DEFAULT_SETTINGS: WardrobeSettings = {
+const FALLBACK_SETTINGS: WardrobeSettings = {
   aiEnabled: false,
   aiProvider: null,
   aiStudioDefault: false,
-  cutoutEnabled: true,
+  cutoutEnabled: false,
 }
 
-const settings = ref<WardrobeSettings>({ ...DEFAULT_SETTINGS })
+const settingsSnapshot = ref<CaptureSettingsSnapshot>({
+  status: 'loading',
+  settings: null,
+})
+const settingsLoader = createCaptureSettingsLoader(getSettings, (snapshot) => {
+  settingsSnapshot.value = snapshot
+})
+const settingsStatus = computed(() => settingsSnapshot.value.status)
+const settingsReady = computed(() => settingsStatus.value === 'ready' && settingsSnapshot.value.settings !== null)
+const settings = computed<WardrobeSettings>(() => settingsSnapshot.value.settings ?? FALLBACK_SETTINGS)
 const shot = shallowRef<Shot | null>(null)
 const preview = ref<CapturePreviewMachine>(createInitialPreviewMachine())
 let previewRequest: AbortController | undefined
@@ -326,23 +368,13 @@ const aiMatchedTagIds = ref<string[]>([])
 const suggestedNewTags = ref<string[]>([])
 const checkedNewTagNames = ref<string[]>([])
 
-async function loadSettings(): Promise<WardrobeSettings> {
-  try {
-    const fresh = await getSettings()
-    settings.value = fresh
-    return fresh
-  } catch {
-    return settings.value
-  }
-}
-
-// 在 setup 阶段立即拉取设置，避免衣橱通过 eventChannel 同步传图时设置尚未返回。
-let settingsPromise: Promise<WardrobeSettings> = loadSettings()
+// 在 setup 阶段立即拉取设置，并与 onShow / eventChannel 共用同一个在途请求。
+void settingsLoader.load()
 
 const page = getCurrentInstance()?.proxy as { getOpenerEventChannel(): UniApp.EventChannel } | null | undefined
 onLoad(() => page?.getOpenerEventChannel()?.once('photo', setPhoto))
 onShow(() => {
-  settingsPromise = loadSettings()
+  void settingsLoader.load({ force: true })
   void loadTags()
 })
 onUnload(() => {
@@ -409,6 +441,8 @@ const tagSelectionHint = computed(() => {
 })
 
 const stripTitle = computed(() => {
+  if (settingsStatus.value === 'loading') return '正在读取衣橱设置'
+  if (settingsStatus.value === 'failed') return '无法读取衣橱设置'
   if (isProcessing.value) {
     return preview.value.activeWork === 'studio' ? '正在生成 AI 棚拍图' : '正在本地去背景'
   }
@@ -420,6 +454,12 @@ const stripTitle = computed(() => {
 })
 
 const stripSubtitle = computed(() => {
+  if (settingsStatus.value === 'loading') {
+    return '读取完成后将按您的衣橱偏好自动处理照片'
+  }
+  if (settingsStatus.value === 'failed') {
+    return '暂未获取到 AI 与抠图服务状态，请点击右侧重试'
+  }
   if (isProcessing.value) {
     if (preview.value.activeWork === 'studio') {
       return settings.value.cutoutEnabled && !preview.value.priorReady
@@ -646,7 +686,7 @@ function cancelActiveWork() {
 }
 
 function onStudioAction() {
-  if (saving.value || !shot.value) return
+  if (saving.value || !shot.value || !settingsReady.value) return
   if (!settings.value.aiEnabled) {
     uni.showToast({ title: '请先在服务端配置 AI Key', icon: 'none' })
     return
@@ -660,12 +700,12 @@ function onStudioAction() {
 
 function confirmRegenerateStudio() {
   confirmRegenOpen.value = false
-  if (saving.value || !shot.value) return
+  if (saving.value || !shot.value || !settingsReady.value) return
   void runPreview('studio', shot.value, picked.value ?? undefined)
 }
 
 function switchToLocalCutout() {
-  if (saving.value || !shot.value) return
+  if (saving.value || !shot.value || !settingsReady.value) return
   if (!settings.value.cutoutEnabled) {
     uni.showToast({ title: '当前未配置本地抠图服务', icon: 'none' })
     return
@@ -685,13 +725,10 @@ function pickPhoto() {
   pickGarmentPhoto(setPhoto)
 }
 
-async function setPhoto(file: Blob) {
-  clearPhoto()
-  const source: Shot = { url: URL.createObjectURL(file), jpeg: normalizeImage(file) }
-  shot.value = source
-  const gen = preview.value.photoGen
-  const currentSettings = await settingsPromise
-  if (preview.value.photoGen !== gen || shot.value !== source) return
+async function dispatchAutoWorkForPhoto(source: Shot, gen: number, startWorkSeq: number) {
+  const currentSettings = await settingsLoader.load()
+  if (!currentSettings) return
+  if (shot.value !== source || !canAutoDispatchPreview(preview.value, gen, startWorkSeq)) return
 
   if (effectiveAiStudioDefault(currentSettings)) {
     void runPreview('studio', source)
@@ -705,6 +742,27 @@ async function setPhoto(file: Blob) {
   if (currentSettings.aiEnabled) {
     void runRecognize(source, gen)
   }
+}
+
+async function retryLoadSettings() {
+  const currentSource = shot.value
+  const gen = preview.value.photoGen
+  const startWorkSeq = preview.value.workSeq
+  const fresh = await settingsLoader.load({ force: true })
+  if (!fresh) {
+    uni.showToast({ title: '读取衣橱设置失败，请稍后重试', icon: 'none' })
+    return
+  }
+  if (currentSource && shot.value === currentSource && canAutoDispatchPreview(preview.value, gen, startWorkSeq)) {
+    await dispatchAutoWorkForPhoto(currentSource, gen, startWorkSeq)
+  }
+}
+
+async function setPhoto(file: Blob) {
+  clearPhoto()
+  const source: Shot = { url: URL.createObjectURL(file), jpeg: normalizeImage(file) }
+  shot.value = source
+  await dispatchAutoWorkForPhoto(source, preview.value.photoGen, preview.value.workSeq)
 }
 
 async function save(next: 'again' | 'done') {

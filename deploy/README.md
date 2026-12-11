@@ -14,7 +14,7 @@
 
    如果不想在 `.env` 里保留明文口令，也可在构建 `api` 镜像后运行 `sudo docker compose run --rm --no-deps api node src/hash-passcode.ts`，把输出的单引号行（例如 `WEARLY_PASSCODE_HASH='scrypt:...'`）直接粘贴到 `.env` 并留空 `WEARLY_PASSCODE`。在 Docker Compose 的 `.env` 文件中，含特殊字符的哈希请始终使用单引号包裹。
 
-   如需启用轨道 B（AI 棚拍图与自动识图），在 `.env` 中补充 `WEARLY_AI_API_KEY=<你的火山方舟 Key>`（其余 `WEARLY_AI_PROVIDER`、`WEARLY_AI_BASE_URL`、`WEARLY_AI_IMAGE_MODEL`、`WEARLY_AI_VISION_MODEL` 均有默认值，可按需覆盖）；留空则保持纯本地零外部成本运行。Compose 中仅 `api` 与 `web` 接入 `edge` 出网网络（`api` 仍不暴露任何宿主机端口），`cutout` 始终仅位于 `private` 内网。录入或详情页中途取消生图会立即释放服务端并发名额且绝不覆盖旧图，但已发出的云端推理仍可能按次计费。实际 `.env` 文件由 Git 忽略。
+   如需启用轨道 B（AI 棚拍图与自动识图），在 `.env` 中补充 `WEARLY_AI_API_KEY=<你的火山方舟 Key>`（其余 `WEARLY_AI_PROVIDER`、`WEARLY_AI_BASE_URL`、`WEARLY_AI_IMAGE_MODEL`、`WEARLY_AI_VISION_MODEL` 均有默认值，可按需覆盖）；留空则保持纯本地零外部成本运行。Compose 中仅 `api` 与 `web` 接入 `edge` 出网网络（`api` 仍不暴露任何宿主机端口），`cutout` 始终仅位于 `private` 内网。录入或详情页中途取消生图会中止上游请求，并在提交前断连时回滚数据库、清理新文件且在原生后处理退出后释放并发名额（若已提交则以服务端刷新状态为准）；已发出的云端推理仍可能按次计费。实际 `.env` 文件由 Git 忽略。
 
 3. 构建并启动三个服务。
 

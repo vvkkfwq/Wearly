@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   adoptAiRecognition,
   beginPreviewWork,
+  canAutoDispatchPreview,
   cancelPreviewWork,
   canSavePreview,
+  createCaptureSettingsLoader,
   createInitialPreviewMachine,
   finishPreviewFailure,
   finishPreviewSuccess,
@@ -12,7 +14,9 @@ import {
   pruneCreatedTagFromSuggestions,
   startNewPhoto,
   toggleSuggestedNewTag,
+  type CaptureSettingsSnapshot,
 } from './captureState'
+import type { WardrobeSettings } from './types'
 
 describe('录入预览状态机与单调序号', () => {
   it('切换新照片或发起新任务时使旧请求失效，并只在替换成功时返回待释放的旧预览 URL', () => {
@@ -169,5 +173,69 @@ describe('AI 识图一键采纳、手动新建裁剪与 30 标签上限', () => 
       checkedNewTagNames: add1.nextChecked,
     })
     expect(remove1).toEqual({ nextChecked: [], limitReached: false })
+  })
+})
+
+describe('录入页设置单飞加载与自动分流代次守卫', () => {
+  it('setup 与 onShow 共用同一个在途设置请求，首屏失败进入可重试 failed 态而非回退伪造默认值', async () => {
+    let calls = 0
+    let rejectFirst!: (err: Error) => void
+    let resolveSecond!: (value: WardrobeSettings) => void
+    const aiOnlySettings: WardrobeSettings = {
+      aiEnabled: true,
+      aiProvider: 'ark',
+      aiStudioDefault: true,
+      cutoutEnabled: false,
+    }
+    const snapshots: CaptureSettingsSnapshot[] = []
+
+    const loader = createCaptureSettingsLoader(
+      () => {
+        calls += 1
+        if (calls === 1) {
+          return new Promise<WardrobeSettings>((_res, rej) => { rejectFirst = rej })
+        }
+        return new Promise<WardrobeSettings>((res) => { resolveSecond = res })
+      },
+      (snap) => snapshots.push({ ...snap }),
+    )
+
+    // 模拟 setup + onShow + setPhoto 并发等待设置：必须合并成 1 次请求
+    const pA = loader.load()
+    const pB = loader.load({ force: true })
+    const pC = loader.load()
+    expect(calls).toBe(1)
+    expect(pA).toBe(pB)
+    expect(pB).toBe(pC)
+
+    // 首次请求失败：进入 failed，settings 保持 null（不伪造 cutoutEnabled=true / aiEnabled=false）
+    rejectFirst(new Error('network_down'))
+    expect(await pA).toBeNull()
+    expect(loader.getSnapshot()).toEqual({ status: 'failed', settings: null })
+
+    // 用户点击重试后重新请求并拿到真实仅 AI 设置
+    const retryPromise = loader.load({ force: true })
+    expect(calls).toBe(2)
+    expect(loader.getSnapshot().status).toBe('loading')
+    resolveSecond(aiOnlySettings)
+    expect(await retryPromise).toEqual(aiOnlySettings)
+    expect(loader.getSnapshot()).toEqual({ status: 'ready', settings: aiOnlySettings })
+    expect(snapshots.at(-1)).toEqual({ status: 'ready', settings: aiOnlySettings })
+  })
+
+  it('用户在等待设置期间手动启动任务后，旧自动分流因 workSeq 推进而自动放弃', () => {
+    let machine = startNewPhoto(createInitialPreviewMachine())
+    const photoGen = machine.photoGen
+    const initialWorkSeq = machine.workSeq
+    expect(canAutoDispatchPreview(machine, photoGen, initialWorkSeq)).toBe(true)
+
+    // 手动触发一次预览工作后 workSeq 前进，旧自动分流不得覆盖手动选择
+    machine = beginPreviewWork(machine, 'cutout')
+    expect(canAutoDispatchPreview(machine, photoGen, initialWorkSeq)).toBe(false)
+
+    // 即使手动任务随后被取消回 idle，workSeq 已前进，旧自动分流同样不得重启
+    machine = cancelPreviewWork(machine)
+    expect(machine.state).toBe('idle')
+    expect(canAutoDispatchPreview(machine, photoGen, initialWorkSeq)).toBe(false)
   })
 })

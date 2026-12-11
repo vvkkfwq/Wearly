@@ -1,5 +1,5 @@
 import { MAX_ENTITY_TAGS, tagNameKey } from './tags'
-import type { Category, ImageSource, Tag } from './types'
+import type { Category, ImageSource, Tag, WardrobeSettings } from './types'
 
 export type PreviewState = 'idle' | 'processing' | 'ready' | 'error' | 'expired'
 export type PreviewErrorKind = 'photo' | 'cutout' | 'studio'
@@ -268,4 +268,76 @@ export function pruneCreatedTagFromSuggestions(
       ? [...state.selectedTagIds, createdTag.id]
       : [...state.selectedTagIds]
   return { suggestedNewTags, checkedNewTagNames, selectedTagIds }
+}
+
+export type CaptureSettingsStatus = 'loading' | 'ready' | 'failed'
+
+export interface CaptureSettingsSnapshot {
+  status: CaptureSettingsStatus
+  settings: WardrobeSettings | null
+}
+
+/**
+ * 仅当照片代次与工作代次均未推进时允许自动分流，避免迟到的设置响应覆盖用户手动启动的预览或重跑任务。
+ */
+export function canAutoDispatchPreview(
+  machine: CapturePreviewMachine,
+  photoGen: number,
+  initialWorkSeq: number,
+): boolean {
+  return isCurrentRequest(machine, photoGen, initialWorkSeq) && machine.state === 'idle'
+}
+
+/**
+ * 首屏 setup 与 onShow 共用同一个在途设置请求，杜绝重叠 A/B 竞态；
+ * 首次读取失败时显式进入 failed 状态而非伪造“本地可用、AI 关闭”默认值。
+ */
+export function createCaptureSettingsLoader(
+  fetchSettings: () => Promise<WardrobeSettings>,
+  onUpdate: (snapshot: CaptureSettingsSnapshot) => void,
+) {
+  let status: CaptureSettingsStatus = 'loading'
+  let settings: WardrobeSettings | null = null
+  let inFlight: Promise<WardrobeSettings | null> | null = null
+
+  function emit() {
+    onUpdate({ status, settings })
+  }
+
+  function load(options: { force?: boolean } = {}): Promise<WardrobeSettings | null> {
+    if (inFlight) return inFlight
+    if (!options.force && status === 'ready' && settings) {
+      return Promise.resolve(settings)
+    }
+    if (!settings) {
+      status = 'loading'
+      emit()
+    }
+    const pending = fetchSettings().then(
+      (fresh) => {
+        settings = fresh
+        status = 'ready'
+        emit()
+        return fresh
+      },
+      () => {
+        if (!settings) {
+          status = 'failed'
+          emit()
+        }
+        return settings
+      },
+    ).finally(() => {
+      if (inFlight === pending) inFlight = null
+    })
+    inFlight = pending
+    return pending
+  }
+
+  return {
+    load,
+    getSnapshot(): CaptureSettingsSnapshot {
+      return { status, settings }
+    },
+  }
 }
