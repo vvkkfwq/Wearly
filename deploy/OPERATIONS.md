@@ -1,6 +1,6 @@
 # Wearly 运维手册
 
-适用于已经上线的单台 Linux + Docker Compose 部署。首次配置域名、共享口令和容器见 [上线手册](README.md)。命令以 `ubuntu` 用户、`~/wearly` 代码目录和 `/srv/wearly` 主机数据目录为例。请按实际登录用户和 `.env` 中的 `WEARLY_STATE_DIR` 调整示例。容器内数据路径统一为 `/var/lib/wearly`。
+适用于已经上线的单台 Linux + Docker Compose 部署。首次配置域名、共享口令和容器见 [上线手册](README.md)。命令以 `ubuntu` 用户、`~/wearly` 代码目录和 `/srv/wearly` 主机数据目录为例；如果 `.env` 修改了 `WEARLY_STATE_DIR`，请在每个操作终端先手动执行 `state_dir=<你的实际目录>`（**不要**直接 `source .env`），下方命令均使用 `: "${state_dir:=/srv/wearly}"`，不会覆盖已设定的值。容器内数据路径统一为 `/var/lib/wearly`。
 
 ## 日常巡检
 
@@ -8,14 +8,15 @@
 
 ```sh
 cd "$HOME/wearly"
+: "${state_dir:=/srv/wearly}"
 sudo docker compose ps
 sudo docker compose logs --tail=80 web api cutout
-df -h /srv/wearly
+df -h "$state_dir"
 ```
 
 - `web` 应处于运行状态。`api` 和 `cutout` 应显示 `healthy`。
 - 用手机无痕窗口打开站点，应进入口令登录页。输入口令登录后能看到衣橱和已有照片。需要检查抠图时，选一张照片进入预览，看到成图后返回，衣橱数据会保持原样。
-- `df` 显示数据盘的剩余空间。空间偏紧时，先用 `sudo docker system df` 和 `du -sh /srv/wearly/data /srv/wearly/backups` 找出占用来源。保留生产数据和仍需使用的备份。
+- `df` 显示数据盘的剩余空间。空间偏紧时，先用 `sudo docker system df` 和 `du -sh "$state_dir/data" "$state_dir/backups"` 找出占用来源。保留生产数据和仍需使用的备份。
 
 需要跟踪实时日志时，用 `sudo docker compose logs -f --tail=80 api`，按 `Ctrl+C` 退出日志查看。需要重启单个服务时，用 `sudo docker compose restart api`，再查 `ps` 等它恢复健康。
 
@@ -34,9 +35,10 @@ sudo docker compose exec -T api node src/data.ts backup \
 
 ```sh
 deploy_host=ubuntu@YOUR_SERVER_IP
+: "${state_dir:=/srv/wearly}"
 snapshot=YOUR_SNAPSHOT_NAME
 install -d -m 0700 "$HOME/wearly-backups"
-scp -r "$deploy_host:/srv/wearly/backups/$snapshot" "$HOME/wearly-backups/"
+scp -r "$deploy_host:$state_dir/backups/$snapshot" "$HOME/wearly-backups/"
 ```
 
 备份目录包含衣物照片，请放在私人位置。下载成功后应能看到 `snapshot.json`、`wearly.sqlite` 和 `photos/`。定期在临时目录执行一次恢复验证，确认照片和 SQLite 都能通过校验。服务器的 `.env`（包含域名与共享口令配置）请单独保管。
@@ -56,9 +58,18 @@ scp -r "$deploy_host:/srv/wearly/backups/$snapshot" "$HOME/wearly-backups/"
 )
 ```
 
-> **从旧版（Caddy `basic_auth` / `deploy/users.caddy`）升级必做**：无论走下面的 Git 拉取还是归档部署，**在切换或重启容器前**，都必须先在 `.env` 中补充 `WEARLY_PASSCODE=<你的口令>`（或使用单引号包裹的 `WEARLY_PASSCODE_HASH='scrypt:...'`），否则新版 `api` 容器会因缺少口令配置启动失败。升级验收通过后，旧的 `deploy/users.caddy` 不再被挂载，可按需删除。
+> 升级前先查阅 [更新日志](../CHANGELOG.md) 中对应版本的「升级注意（自托管）」，确认是否包含数据库迁移、环境变量变更，以及需要重建哪些服务（常规升级重建 `web api`；如果抠图代码、镜像或依赖发生变化，必须把 `cutout` **同时**追加到下面的 `build` 和 `up` 服务列表中）。跨远古版本（如早于 `v0.2.1` 的 Caddy Basic Auth）升级说明亦归档于更新日志。
 
-若服务器有 Git 工作区，先确认 `~/wearly/.env` 已配置 `WEARLY_PASSCODE`（或 `WEARLY_PASSCODE_HASH`），再用 `git rev-parse HEAD` 记下当前提交，再执行 `git pull --ff-only && sudo docker compose build web api && sudo docker compose up -d --no-build --force-recreate --wait web api`（仅重建并重启 `web` 与 `api`；如果本次改动涉及 `cutout` 的运行代码、镜像或依赖，请将 `cutout` 一并加入两条命令的服务列表）。`--force-recreate` 会重新挂载随仓库更新的 Caddy 配置。若服务器上是通过 `git archive` 上传的代码，按下面步骤分阶段更新。
+若服务器有 Git 工作区，先用 `git rev-parse HEAD` 记下当前提交，再按对应版本要求拉取并重建受影响服务（需升级抠图时同时给 `build` 与 `up` 追加 `cutout`）：
+
+```sh
+cd "$HOME/wearly" &&
+  git pull --ff-only &&
+  sudo docker compose build web api &&
+  sudo docker compose up -d --no-build --force-recreate --wait web api
+```
+
+`--force-recreate` 会重新挂载随仓库更新的 Caddy 配置与环境变量。若服务器上是通过 `git archive` 上传的代码，按下面步骤分阶段更新。
 
 先在 **本机的 Wearly 仓库** 确认要部署的提交。`git archive HEAD` 只打包当前已提交的内容。将归档解包到全新的 `~/wearly.next`，可避免沿用已经删除的源码文件。`tar -xpf` 保留归档中的文件权限，供容器运行用户读取。
 
@@ -73,7 +84,7 @@ git rev-parse --short HEAD
 )
 ```
 
-然后在服务器上将部署配置复制到新目录。如果从旧版升级，请同步编辑 `$HOME/wearly.next/.env` 补上 `WEARLY_PASSCODE`（或 `WEARLY_PASSCODE_HASH='scrypt:...'`）；若需启用轨道 B（AI 棚拍图与自动识图），同时补充 `WEARLY_AI_API_KEY`。下面的命令构建前端和 API，沿用已运行的抠图镜像（从 `v0.3.0` 升级到 `v0.4.0` 会执行数据库迁移 `004`，且因 `api` 引入 `sharp` 并新增 `edge` 出网，必须重建 `web` 和 `api` 容器，`cutout` 无需重建）。如果改了抠图的运行代码、镜像或依赖，将 `cutout` 一起加到 `build` 命令。
+然后在服务器上将 `.env` 复制到新目录并按更新日志补充所需变量，构建受影响服务（如未改动 `cutout`，沿用已有抠图镜像；改动了 `cutout` 则同时追加到本步 `build` 与下一步 `up`）：
 
 ```sh
 cd "$HOME/wearly" &&
@@ -83,7 +94,7 @@ cd "$HOME/wearly" &&
   sudo docker compose build web api
 ```
 
-确认备份、镜像标签和构建都成功后再切换。旧代码目录会保留在 `wearly.previous.*`。容器重建时访问可能短暂中断。`--force-recreate` 同时刷新 Caddy 的配置文件挂载，`--no-build` 使用已经确认构建成功的镜像，下面默认仅重建 `web api`（若上一步一并构建了 `cutout`，则同样将其追加到 `up` 的服务列表中）。
+确认备份、镜像标签和构建都成功后再切换。旧代码目录会保留在 `wearly.previous.*`。容器重建时访问可能短暂中断。`--force-recreate` 同时刷新 Caddy 配置挂载与环境变量，`--no-build` 使用已确认构建成功的镜像（若上一步一并构建了 `cutout`，同步将其追加到 `up` 列表）：
 
 ```sh
 previous="$HOME/wearly.previous.$(date -u +%Y%m%dT%H%M%SZ)"
@@ -95,31 +106,82 @@ cd "$HOME" && test ! -e "$previous" &&
   sudo docker compose ps
 ```
 
-更新后检查登录、已有照片和容器状态。涉及录入或抠图的改动，再做一次照片预览。
+更新后对照 [上线手册 · 上线验收](README.md#上线验收) 检查受影响服务（注：该表中「首次登录衣橱为空」仅适用于全新上线，升级场景请核验已有单品、照片、搭配与新增/变更能力）。
 
 ### 回退版本
 
-先确认旧版能读当前数据库。如需恢复更新前的快照，按下节操作。归档部署时切回上一份 `wearly.previous.*` 目录，Git 部署时切回之前记下的提交。保留当前生效的 `.env` 配置（若回退到更早的 Caddy Basic Auth 版本，还需保留 `deploy/users.caddy`），再把回退镜像重新标为 `latest`。切回代码后在 `~/wearly` 执行：
+先判断目标旧版是否能读取当前数据库结构（若本次更新包含数据库迁移，旧版 `api` 会拒绝读取新版数据库，必须同步恢复更新前快照）。**如需同步恢复快照，请在同一维护窗口内按下方顺序逐步确认成功后再继续，切勿先执行下节「恢复数据」的重启命令**（否则新版 `api` 会立刻把刚恢复好的旧库再次迁移到新版本）。**任意一步失败都应保持 `api` 处于停止状态并先排查，不要跳步启动容器。**
 
-```sh
-(
-  set -eu
-  for service in web api cutout; do
-    sudo docker image inspect "wearly-$service:previous" >/dev/null
-  done
-  for service in web api cutout; do
-    sudo docker tag "wearly-$service:previous" "wearly-$service:latest"
-  done
-  sudo docker compose up -d --no-build --force-recreate --wait
-)
-```
+> 以下回退标签规则适用于未自定义 Compose 项目名或 `image:` 字段的标准部署（默认镜像名为 `wearly-web:latest` / `wearly-api:latest` / `wearly-cutout:latest`）。若跨回早于 `v0.2.1` 的 Caddy Basic Auth 版本，还需一并恢复当时的 `deploy/users.caddy` 与兼容 `.env`。
+
+1. **如需恢复旧快照**：先在当前目录把目标快照恢复并校验到新目录（不影响线上 `data`）。注意 `src/data.ts restore` 只校验清单、SQLite 完整性、外键和照片，不校验目标旧版代码能否打开该快照的数据库版本——请确认所选快照确实创建于目标旧版升级之前：
+
+   ```sh
+   cd "$HOME/wearly"
+   snapshot=YOUR_SNAPSHOT_NAME
+   restored="restored-$(date -u +%Y%m%dT%H%M%SZ)"
+   sudo docker compose run --rm --no-deps api node src/data.ts restore \
+     "/var/lib/wearly/backups/$snapshot" "/var/lib/wearly/$restored"
+   ```
+
+2. **停止 `api`、切回旧代码并核对挂载源与配置**：先在当前目录停止 `api` 并核对实际挂载的宿主机数据目录（仅打印挂载源，不暴露 `.env` 密钥），再把上一份 `wearly.previous.*` 换回 `~/wearly`（归档部署，保留对应 `.env`）或切回升级前记下的 Git 提交（Git 部署）：
+
+   ```sh
+   cd "$HOME/wearly" &&
+     sudo docker compose stop api &&
+     sudo docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/wearly"}}{{.Source}}{{end}}{{end}}' "$(sudo docker compose ps -q -a api)"
+   ```
+
+   **确认上方输出的宿主机目录与你的 `state_dir` 一致，且 `~/wearly` 已完成切回目标旧版本代码与 `.env` 后**，再执行第 3 步恢复旧镜像标签：
+
+3. **核验并重标旧镜像（全部通过才继续）**：
+
+   ```sh
+   (
+     set -eu
+     cd "$HOME/wearly"
+     sudo docker compose config --quiet
+     for service in web api cutout; do
+       sudo docker image inspect "wearly-$service:previous" >/dev/null
+     done
+     for service in web api cutout; do
+       sudo docker tag "wearly-$service:previous" "wearly-$service:latest"
+     done
+   )
+   ```
+
+4. **（仅当需恢复旧快照时）切换数据目录**：在确认 `api` 保持停止、且第 2–3 步均已成功的前提下替换数据目录：
+
+   ```sh
+   : "${state_dir:=/srv/wearly}"
+   previous_data="data-before-rollback-$(date -u +%Y%m%dT%H%M%SZ)"
+   test -d "$state_dir/$restored" && test ! -e "$state_dir/$previous_data" &&
+     sudo mv -T "$state_dir/data" "$state_dir/$previous_data" &&
+     sudo mv -T "$state_dir/$restored" "$state_dir/data"
+   ```
+
+   若第二次 `mv` 失败，保持 `api` 停止，先检查 `"$state_dir/$previous_data"` 与 `"$state_dir/$restored"` 状态，将 `"$state_dir/$previous_data"` 移回 `"$state_dir/data"` 后再排查原因。
+
+5. **以旧镜像和旧配置重新启动并核验运行镜像 ID**：
+
+   ```sh
+   cd "$HOME/wearly" &&
+     sudo docker compose up -d --no-build --pull never --force-recreate --wait &&
+     sudo docker compose ps &&
+     sudo docker compose images -q web api cutout
+   ```
+
+   对比 `sudo docker image inspect -f '{{.Id}}' wearly-api:previous` 确认运行容器已切换为旧镜像，再验收登录、已有单品与照片可读。
 
 ## 恢复数据
 
-如果快照只保存在本机，先将它复制回服务器。设置备份下载步骤中的 `deploy_host` 和 `snapshot`，再执行以下命令。
+适用于在**当前兼容版本**下把数据恢复到某个历史快照（如果是跨数据库迁移的版本回退，请改用上节 [回退版本](#回退版本) 的顺序步骤）。如果快照只保存在本机，先将它复制回服务器：
 
 ```sh
-scp -r "$HOME/wearly-backups/$snapshot" "$deploy_host:/srv/wearly/backups/"
+deploy_host=ubuntu@YOUR_SERVER_IP
+: "${state_dir:=/srv/wearly}"
+snapshot=YOUR_SNAPSHOT_NAME
+scp -r "$HOME/wearly-backups/$snapshot" "$deploy_host:$state_dir/backups/"
 ```
 
 恢复有两个阶段。先在 API 继续运行时，从快照恢复到**新目录**，确认校验通过。只做演练时，到此即可。
@@ -132,18 +194,21 @@ sudo docker compose run --rm --no-deps api node src/data.ts restore \
   "/var/lib/wearly/backups/$snapshot" "/var/lib/wearly/$restored"
 ```
 
-确实要用该快照接替生产数据时，在同一终端继续。先停止写入，再保留当前目录并切入恢复目录。快照创建后新增的数据仍在切换前保留的目录中。
+确实要用该快照接替生产数据时，在同一终端继续。先核对 `api` 实际挂载源与 `state_dir` 一致，再停止写入、保留当前目录并切入恢复目录。快照创建后新增的数据仍在切换前保留的目录中。
 
 ```sh
+cd "$HOME/wearly"
+: "${state_dir:=/srv/wearly}"
+sudo docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/wearly"}}{{.Source}}{{end}}{{end}}' "$(sudo docker compose ps -q -a api)"
 previous="data-before-restore-$(date -u +%Y%m%dT%H%M%SZ)"
-test -d "/srv/wearly/$restored" && test ! -e "/srv/wearly/$previous" &&
+test -d "$state_dir/$restored" && test ! -e "$state_dir/$previous" &&
   sudo docker compose stop api &&
-  sudo mv -T /srv/wearly/data "/srv/wearly/$previous" &&
-  sudo mv -T "/srv/wearly/$restored" /srv/wearly/data &&
+  sudo mv -T "$state_dir/data" "$state_dir/$previous" &&
+  sudo mv -T "$state_dir/$restored" "$state_dir/data" &&
   sudo docker compose up -d --no-build --wait
 ```
 
-恢复后检查已有单品、照片和搭配。若切换中的移动失败，先检查两个目录的位置，把保留的生产目录移回 `/srv/wearly/data` 后再启动 API。
+恢复后检查已有单品、照片和搭配。若切换中的移动失败，先检查两个目录的位置，把保留的生产目录移回 `"$state_dir/data"` 后再启动 API。
 
 ## 更换共享口令
 
@@ -171,7 +236,7 @@ sudo docker compose up -d --no-build --no-deps --force-recreate api
 | 接口返回 `401` 或跳回登录页 | 未登录或更换口令后这是正常的。确认 `.env` 中 `WEARLY_PASSCODE`（或 `WEARLY_PASSCODE_HASH`）已配置且已重建 `api`。 |
 | 登录提示尝试次数过多（`429`） | 防爆破限流已触发（15 分钟内连续输错 5 次），等待锁定时间结束或核对口令后重试。 |
 | 页面能打开，衣橱加载失败 | 看 `sudo docker compose ps` 和 `sudo docker compose logs --tail=100 api`，确认 API 健康、数据盘可写。 |
-| 衣橱可看，照片预览失败 | 看 `sudo docker compose logs --tail=100 cutout api`。本地抠图时确认模型就绪且 `cutout` 未因内存不足重启（单张 `isnet-general-use` 推理峰值约 2.2–2.4 GiB，建议主机具备 4 GB 内存或启用 2 GB Swap）；开启 AI 棚拍图时确认 `.env` 中 `WEARLY_AI_API_KEY` 有效、`api` 容器已接入 `edge` 出网且未触发上游限流或 60s 超时。 |
+| 衣橱可看，照片预览失败 | 看 `sudo docker compose logs --tail=100 cutout api`。本地抠图时确认模型就绪且 `cutout` 未因内存不足重启（单张 `isnet-general-use` 推理峰值约 2.2–2.4 GiB，推荐 4 GB 实体内存主机，2 GB Swap 仅作辅助冗余，详见 [抠图服务说明](../apps/cutout/README.md)）；开启 AI 棚拍图时确认 `.env` 中 `WEARLY_AI_API_KEY` 有效、`api` 容器已接入 `edge` 出网且未触发上游限流或 60s 超时。 |
 | 容器处于 `exited` 或 `unhealthy` | 先看对应服务的日志。修复原因后，用 `sudo docker compose up -d --no-build --wait` 启动已有镜像。 |
 
-保留 Caddy 的证书卷和 `/srv/wearly` 数据目录。日常看日志、重启服务和更新镜像都可以沿用现有存储。
+保留 Caddy 的证书卷和宿主机数据目录（`WEARLY_STATE_DIR`，默认 `/srv/wearly`）。日常看日志、重启服务和更新镜像都可以沿用现有存储。

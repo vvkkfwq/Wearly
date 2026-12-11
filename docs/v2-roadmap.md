@@ -1,91 +1,60 @@
-# Wearly v2 演进总纲：双轨成图与 AI 穿搭能力
+# Wearly v2 演进规划：双轨成图与 AI 穿搭能力
 
-本文档为 Wearly v2 的全局愿景、架构边界与阶段纲要，作为后续使用 `/grill-with-docs` 细化需求与实现方案时的输入依据。已拍板的不可逆架构决策见 [ADR-0001](adr/0001-dual-track-two-stage-image-pipeline.md) 与 [ADR-0002](adr/0002-local-cutout-isnet-model.md)。
+本文档记录 Wearly v2 的产品愿景、长期架构边界与未开工阶段纲要，作为后续使用 `/grill-with-docs` 细化需求时的输入依据。已拍板的架构决策见 [ADR-0001](adr/0001-dual-track-two-stage-image-pipeline.md) 与 [ADR-0002](adr/0002-local-cutout-isnet-model.md)，环境变量与隐私边界见 [API 与数据管理](../apps/api/DATA.md#生产配置)。
 
 ---
 
 ## 1. 产品定位与核心原则
 
 - **同一代码库、双轨能力并存**：
-  - **轨道 A（简易版 / 默认底座）**：本地 CPU 抠图，零外部 API 成本，响应快，适合拍得规整的单品与离线自托管。
-  - **轨道 B（升级版 / AI 增强）**：配置云端多模态 LLM 与生图 API Key 后解锁，提供单品 AI 棚拍图（**Studio Shot**，支持单品实拍与上身穿着照）、全身穿搭照批量拆解入库，以及第二层结构化穿搭 Agent。未配置 Key 时平滑退化为纯轨道 A。
-- **使用场景与成本边界**：个人 / 小圈子自托管（BYOK 自带 API Key、低频重质量）。单张棚拍图或一次整套拆解可接受几毛钱人民币级 API 成本，暂不做多租户计费与高并发调度，但保持后端 `wardrobeId` 隔离与模块解耦。
-- **遵循项目既有约束**：所有改动继续遵守仓库根目录 [AGENTS.md](../AGENTS.md)（前端数据访问只走 `apps/web/src/api/`、衣物浮于 `#F1EFEA` 画布、克制单色界面、克制数据模型、单品录入保持并行体验）。
+  - **轨道 A（默认底座）**：本地 CPU 抠图，零外部 API 成本，服务规整单品实拍（平铺 / 挂拍），**不在本地强做人像衣物分割**。
+  - **轨道 B（可选 AI 增强）**：在宿主机 `.env` 配置自带 API Key（BYOK）后解锁，提供单品 AI 棚拍图（**Studio Shot**，支持单品实拍与上身穿着照）、自动识图推荐品类与标签、后续全身穿搭照批量拆解入库，以及结构化穿搭 Agent。未配置 Key 时平滑退化为纯轨道 A。
+- **使用场景与成本边界**：个人 / 小圈子自托管（低频重质量），暂不做多租户计费与高并发调度，但持续保持 `wardrobeId` 归属隔离与模块解耦。
+- **遵循项目既有约束**：继续遵守仓库根目录 [AGENTS.md](../AGENTS.md)（前端数据访问只走 `apps/web/src/api/`、浅石膏暖灰画布 `#F1EFEA`、克制单色界面、克制数据模型、录入保持并行体验）。
 
 ---
 
-## 2. 全局架构与数据边界
+## 2. 全局架构边界
 
-### 2.1 服务边界
-- 保持 `apps/web` + `apps/api` + `apps/cutout` 三容器结构，不额外引入第四个服务容器或独立外部数据库服务。
-- 云端 AI Provider 适配、异步任务编排与未来 Agent 收口在 `apps/api/src/ai/` 独立模块内，直接复用 SQLite 与本地存储；开启升级版时放开 `api` 容器出网（保持 `cutout` 仅内网）。
-- 云端模型抽离统一 Provider 适配层：首发主推 **火山方舟（Volcengine Ark：`doubao-seedream-5-5-261028` 原生透明棚拍 + `doubao-seed-2-1-lite-260915` 视觉识图）**，同时预留 Gemini / OpenAI / Qwen-VL 等模型切换能力。Stage 2 的 AI Key 与可选 Base URL 通过宿主机 `.env` 配置，暂不在网页配置与持久化明文密钥。
-
-### 2.2 轨道 A 与轨道 B 的职责划分
-- **轨道 A（本地抠图）**：只服务**规整单品实拍**（平铺 / 挂拍），目标是发丝级边缘、高清晰度、无脏边与无色偏；**不在本地强做人像衣物分割**。
-- **轨道 B（AI 棚拍图 & 穿搭拆解）**：
-  - 支持直接上传**单品实拍**或**上身穿着照**生成统一影棚质感的透明 **Studio Shot**（衣服平铺、鞋包正立展示），替代局部限制较大的本地抠图，不保留冗余的双图切换器；
-  - 透明背景管线已在 Step 2A 实测拍板并落地「原生透明 PNG 直出 → `alpha ≥ 16` 紧裁边与 5% 留白 → `1280px` `quality=95` 透明 WebP」（绕过本地 `apps/cutout`；详见 [ADR-0001](adr/0001-dual-track-two-stage-image-pipeline.md)）；
-  - **防止标签污染**：AI 自动推荐标签时将用户高频现有标签（前 100 个）传入 Prompt 优先复用，服务端清洗按同衣橱全量标签执行同名提升，新建议标签仅作为未勾选虚线胶囊呈现，需用户点击确认并在保存单品时原子入库。
-
-### 2.3 数据模型最小扩展与三条零成本防线
-仅在对应阶段按需引入以下轻量扩展，不给单品录入增加重表单：
-1. **`items` 单成图槽位 + 来源标记**：继续复用 1024px `original_key`（JPEG）与透明 WebP `cutout_key`（及其 `cutout_status`；轨道 A 为 640px `quality=92`，轨道 B **Studio Shot** 为 1280px `quality=95`），仅增加 `image_source`（`'cutout' | 'studio'`）标识当前生效成图来源，不引入双图切换冗余字段。
-2. **`items` 轻量语义画像**：增加结构化字段 `ai_profile`（记录颜色、材质、版型、季节、风格与概述，由视觉模型静默提取并仅存服务端，不在录入页展示或强迫手填）。
-3. **衣橱设置表 `wardrobe_settings`**：按 `wardrobe_id` 持久化设置偏好（如 `ai_studio_default`，配置 AI Key 后默认开启）。
-4. **`outfits` 灵感原图（可选）**：Stage 3 按需增加 `source_photo_key`，保留用于拆解搭配的原始全身穿搭照。
-
-从 Stage 2 起守住三条零成本扩展防线（不提前做多账号、PostgreSQL 或 S3/OSS）：
-- 所有文件读写收口到 `apps/api/src/photos.ts`，每次替换发布新 `<uuid>.ext` 键并保留旧文件，确保 `apps/api/src/snapshots.ts` 在线 `VACUUM INTO` 快照一致；
-- `apps/api/src/ai/` 显式接收 `wardrobeId`，禁止硬编码 `LOCAL_WARDROBE_ID`；
-- 保持不可变扁平 `<uuid>.ext` 文件键名。
+- **三容器形态不变**：保持 `apps/web` + `apps/api` + `apps/cutout`，不引入第 4 个服务容器、独立数据库或对象存储。在标准 `compose.yaml` 中，`api` 始终连接 `edge` 与 `private` 网络（不暴露宿主机端口），`cutout` 仅位于 `private` 内网。
+- **AI 能力收口与演进缝隙**：云端 AI 调用与未来编排统一收口在 `apps/api/src/ai/`；当前默认且唯一实现为火山方舟（`ark`），接口层保留后续扩展其他多模态/生图 Provider 的适配位。
+- **防止标签污染**：AI 推荐标签时优先复用当前衣橱高频已有标签，新建议标签以未勾选虚线态呈现，仅在用户确认并保存单品时原子入库。
+- **数据模型按阶段最小扩展**：已落地 `items.image_source`、`items.ai_profile`（服务端隐藏存储）与 `wardrobe_settings`；Stage 3 按需为 `outfits` 增加 `source_photo_key` 保留灵感原图。扩展防线与文件键约束见 [ADR-0001](adr/0001-dual-track-two-stage-image-pipeline.md#consequences)。
 
 ---
 
-## 3. 阶段范围与边界
+## 3. 阶段进展与后续规划
 
-> 各未落地阶段（Stage 3–4）在开工前，先结合本总纲通过 `/grill-with-docs` 敲定确切需求与交互细节，再拆解 spec 与 tickets。
+> 未开工阶段（Stage 3–4）在启动前，先结合本规划通过 `/grill-with-docs` 敲定交互细节，再拆解 spec 与 tickets。
 
-### Stage 1：轨道 A 抠图升级 + 原图留存（已落地，待目标容器复验）
-- 已落地 `isnet-general-use`（640px `quality=92` 透明 WebP）、向量化孤岛清理、测地边缘去溢色与 1024px `.jpg` 原图双文件独占落盘/回滚（详见 [ADR-0002](adr/0002-local-cutout-isnet-model.md) 与 [CHANGELOG.md](../CHANGELOG.md)）。
-- **遗留待复验**：在目标 4 核 4 GB Linux Docker 主机上实机验证容器镜像构建与连续推理内存表现。
+### Stage 1：轨道 A 抠图升级与原图留存（已随 `v0.3.0` 发布）
+- 已升级至 `isnet-general-use` CPU 抠图、无色偏边缘处理与原图持久化留存，详见 [ADR-0002](adr/0002-local-cutout-isnet-model.md) 与 [CHANGELOG.md](../CHANGELOG.md)。
+- **实机验证状态**：历史 Linux Docker 少量样本冒烟已确认可用；目标 4 核 4 GB 主机的连续推理内存表现留待日常生产复验。
 
-### Stage 2：轨道 B-1 — 单品 AI 棚拍图与自动标注（已落地，待目标容器复验）
-**两步推进总结**：
-1. **Step 2A（方案讨论与实测选型，已实测拍板）**：
-   - 基于 6 张真实上身穿着照（展开 9 个默认抓主体 + 多件同框定向提取用例）在仓库外临时目录完成火山方舟并排对比，已拍板更新 [ADR-0001](adr/0001-dual-track-two-stage-image-pipeline.md)：
-     - **路径 1（选定 · 原生透明 PNG 直出）**：`doubao-seedream-5-5-261028`（`background: "transparent"` + 微立体收腰 Prompt v2，保留腰线/抽褶并禁脑补领标），实测 11/11 返回真 RGBA（边缘透明率 ≥ 99.99%）、耗时 ~16.5s、单次约 ¥0.30，经紧裁边与 5% 留白编码为 **`1280px` `quality=95` 透明 WebP**（均值 ~178 KiB），**彻底绕过本地 IS-Net 2.2–2.4 GiB 推理内存峰值**；
-     - **路径 2（淘汰 · 两阶段纯色底去底）**：`doubao-seedream-5-0-flash-260915` + 本地 `apps/cutout`（均耗时 ~16.0s、约 ¥0.22/张），不仅未省内存且存在投影灰边、浅色镂空/花边失真及逆光多件同框抓错主体问题；
-     - **视觉识图与标注（选定）**：`doubao-seed-2-1-lite-260915`（**必须**关闭默认思考链 `thinking: {"type": "disabled"}` + `json_schema` 严格模式），9/9 Schema 与 7 品类命中、0 思考 token、均耗时 2.92s、单次约 ¥0.004。
-2. **Step 2B（工程落地闭环，Issue #1–#6 已完成并随 `v0.4.0` 发布）**：
-   - 建立 `apps/api/src/ai/` 统一 2 方法 `AiProvider` 接口与配置检测（未配 Key 时平滑退化，前端低权重保留入口并提示配置 AI Key，无本地 Cutout 时支持独立运行轨道 B）；放开 `compose.yaml` 中 `api` 经 `edge` 出网（不暴露宿主机端口，`cutout` 仍仅在 `private` 内网）；
-   - 新增 SQLite 迁移 `004-ai-studio.sql`，扩展 `items.image_source`、`items.ai_profile` 与 `wardrobe_settings` 表，落地 Studio(2)/Vision(4) 独立信号量、真 LRU + `inUse` 锁预览缓存、提交前断连回滚与孤儿文件清理、后台抠图重试代次隔离与 `SIGTERM` 排空保护；
-   - 新增轻量设置页 `/pages/settings/index`（未来演进为账号页）：入口位于「衣橱」「搭配」杂志风顶栏右上角（30px 衬线体 `Wearly` + 英文日期副行），主新建入口升级为底栏居中微突出立体「`＋`」按钮（预留后续穿搭 Agent 中央入口位）；设置页展示脱敏 AI 状态、「录入默认生成棚拍图」开关（配置 Key 后默认开启）与口令退出登录；
-   - **录入页与详情页方案 C 闭环**：录入页实现设置单飞加载与失败重试、选图自动分流与 `photoGen`/`workSeq` 守卫、暖灰 AI 识图建议卡（采纳后收起为 `✓ 已采纳 AI 识图建议`）、36px 统一胶囊与延迟原子新建标签；详情页支持按当前品类生成/重生成棚拍图与换照，收到成功响应即合并并关闭可取消态、响应前取消自动重查服务端真值；「重新去背景」收敛进右上角「单品操作」菜单并加二次确认，全站高风险确认弹窗统一「左红确认 / 右白取消」防误触布局，标签编辑弹窗升级为草稿态保存；
-   - **遗留待复验**：macOS 本地 `apps/api`（26 项测试）与 `apps/web`（60 项测试 + `vue-tsc` + H5 构建）全部通过；目标 4 核 4 GB Linux Docker 主机的镜像构建（`sharp` glibc 预编译包）、真实火山方舟出网及并发峰值内存留待上线实机复验。
-
-**Stage 2 明确不做**：Stage 3 全身穿搭照一次批量拆解多件入库、`outfits.source_photo_key`、Stage 4 穿搭 Agent、双版成图并行切换、网页端填写/持久化明文 AI Key、多账号/PostgreSQL/对象存储改造。
+### Stage 2：轨道 B-1 — 单品 AI 棚拍图、自动识图与衣橱设置（已合入 `main`，纳入 `v0.4.0`）
+- **选型与架构**：已通过多图对比实测拍板「原生透明 PNG 直出 + `sharp` 后处理」与「关闭思考链的结构化视觉识图」，详见 [ADR-0001](adr/0001-dual-track-two-stage-image-pipeline.md)。
+- **已合入能力**（PR `#7`，Issues `#1–#6` 已关闭）：交付 `apps/api/src/ai/` 模块、迁移 `004`、衣橱设置页与居中「`＋`」导航布局、录入页双轨并行预览与识图建议、详情页无损棚拍生成/重生成及提交前取消保护，用户向变更见 [CHANGELOG.md](../CHANGELOG.md)。
+- **Stage 2 明确不做**：全身穿搭照批量拆解、`outfits.source_photo_key`、穿搭 Agent、双图切换器、网页端持久化明文 AI Key、多账号/PostgreSQL/S3 改造。
+- **待实机复验**：PR `#7` 交付时的本机（macOS）`apps/api` 与 `apps/web` 门禁已通过；目标 4 核 4 GB Linux Docker 主机的 `sharp` 镜像构建、火山方舟出网及并发内存表现待上线实机确认。
 
 ### Stage 3：轨道 B-2 — 全身穿搭照一键拆解（规划纲要）
 - 新增「从穿搭照拆解」独立入口与两步确认流：
-  1. 视觉 LLM 识别全身照中的单品清单、预设品类、推荐标签（优先复用已有标签）及单品外观描述，用户勾选需要入库的单品；
-  2. 后台异步并发执行「完整原图 + 单品定向指令 → 生图模型出棚拍图（按 Step 2A 拍板管线转 1280px 透明 WebP）」，支持单件失败/不满意独立重试；
-  3. 预览确认后一键批量入库，并自动创建对应 `Outfit`（可选保存 `outfits.source_photo_key`）。
+  1. 视觉模型识别全身照中的单品清单、预设品类、推荐标签（优先复用已有标签）及外观描述，用户勾选需要入库的单品；
+  2. 后台并发按「完整原图 + 单品定向指令」生成透明 **Studio Shot**，支持单件失败或不满意时独立重试；
+  3. 预览确认后一键批量入库，并自动创建对应 **Outfit**（可选保存 `outfits.source_photo_key`）。
 - 暂不做 AI 自动衣橱视觉去重匹配（已拥有的单品直接取消勾选，入库后可在搭配编辑页补选）。
 
 ### Stage 4：轨道 B-3 — 结构化穿搭 Agent（规划纲要）
 - 定位为「结构化穿搭引擎」而非纯文字聊天框。
-- 基于真实衣橱与 `ai_profile` 支持场景/天气推荐搭配、单品延展搭配、批量补标签、压箱底单品发现与衣橱缺口建议。
+- 基于真实衣橱与 **AI Profile** 支持场景/天气推荐搭配、单品延展搭配、批量补标签、压箱底单品发现与衣橱缺口建议。
 - 搭配建议输出真实 `itemId` 列表，前端直接复用 `OutfitPuzzle` 渲染并支持一键保存或进入编辑器微调。
 
 ---
 
 ## 4. v2 之外：后续备选与明确不做
 
-吸收自早期竞品调研后明确边界：
-
 - **明确不做（v2 边界外）**：
-  - **人物试穿 / 个人 Avatar**：需要人脸与全身照，涉及较高隐私风险与生图成本，且与当前「轻奢极简、衣物本体为核心、个人自托管」定位存在张力。
+  - **人物试穿 / 个人 Avatar**：需要人脸与全身照，涉及较高隐私风险与生图成本，与当前「轻奢极简、衣物本体为核心、个人自托管」定位存在张力。
   - **多账号体系、PostgreSQL 与对象存储（S3/OSS）**：在个人 / 小圈子自托管规模下暂不引入。
 - **v2 之后潜在备选（未承诺）**：
   - **每日穿搭记录 / 穿搭日历**：记录实际穿过哪套搭配与穿着频率统计（若未来考虑，需单独评估是否满足克制数据模型约定）。
