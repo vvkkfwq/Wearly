@@ -6,6 +6,8 @@
 
 在事务与取消语义上，录入页的棚拍预览产物与隐藏 **AI Profile** 均按令牌/原图哈希暂存服务端，保存 **Item** 时直接落盘预览结果且绝不二次调用云端生图，新确认的 **Tag** 与 **Item** 在同一事务内原子写入；详情页的 **Studio Shot** 重生成与换照采用同步请求模型（不与本地后台抠图 worker 争抢队列）。UI 主动取消覆盖录入棚拍预览及详情页棚拍生成/重生成与换照，同时后端在保存与改图落盘提交前持续检测客户端断连，提交前中断即中止上游请求、回滚数据库并清理本次新建文件（若恰逢服务端已完成提交：详情页主动取消会自动重查服务端真值，录入保存断连则提示失败并由用户回衣橱确认后再决定是否重试）。
 
+在 Stage 2.1 录入与触发解耦演进中，进一步确立如下交互与开关边界：从 **Wardrobe** 发起录入一律先进入 `/pages/capture/index`（与「存好，再拍一件」体验统一），上传后先回显 **Original Photo** 并展开品类与 **Tag** 编辑区。当服务端已配置 AI Key 时，`wardrobe_settings` 提供两项独立录入偏好：`ai_studio_default` 重定义为「上传回显后自动生成 **Studio Shot**，或停留在 **Original Photo** 待选好品类后手动点击生成」（默认关闭，不再受是否启用本地 **Cutout** 制约）；`ai_recognize_default` 控制「上传回显后自动执行视觉识图，或展示手动触发入口」（默认开启，关闭时点击生成 **Studio Shot** 也不在后台静默补跑识图）。AI 启用期间，录入页绝不自动触发本地 **Cutout** 并在正常流隐藏局部抠图切换（仅在未配 AI Key 的纯轨道 A 模式与 AI **Studio Shot** 失败兜底时使用），保存 **Item** 仍须具备透明 **Studio Shot**（或离线模式下的 **Cutout**）。同时，详情页换照（`PUT /api/items/:id/photo`）与 `ai_studio_default` 解耦：只要服务端配置了 AI Key，换照一律使用 **Item** 已知品类直接生成 **Studio Shot**。
+
 ## Considered Options
 
 - **纯色影棚底 + 本地 `apps/cutout` 二次去底**：端到端耗时与原生透明直出相近，却仍会触发本地 IS-Net 2.2–2.4 GiB 推理内存峰值，且接触投影易留灰边、浅色镂空细节与逆光多件同框主体抓取明显更弱。
@@ -15,9 +17,11 @@
 - **把云端透明 PNG 转发给 `apps/cutout` 后处理**：会令轨道 B 强耦合本地抠图服务，放弃本地直跑时的独立 AI 路径。
 - **详情页 Studio Shot 复用 `cutout_status = 'pending'` 异步队列**：会与后台本地抠图 worker 竞争待处理行并引入额外状态机；个人低频单件操作直接同步等待并支持中途取消更简单、失败零副作用。
 - **保存时由前端回传成图字节 / 后端重生图 / 拆步先建标签**：客户端字节不可信，重生图会二次计费且易与预览不一致，拆步建标签会在保存失败时留下孤立标签。
+- **AI 启用时默认自动跑本地 Cutout，或选图即无品类自动盲抽 Studio Shot**：本地 Cutout 质感明显弱于 Studio Shot；而未选品类即抢跑云端生图在误选照片或上身同框照场景下易造成无效计费与二次重生成。
+- **详情页换照继续共用 `ai_studio_default`**：关闭录入自动生图后会导致详情页换照静默退化为本地 Cutout，甚至在纯 AI 环境下报 `503`。
 
 ## Consequences
 
-- SQLite 仅做最小扩展（`items.image_source`、`items.ai_profile` 与 `wardrobe_settings`），不增加额外服务容器；`wardrobe_settings` 无行时视为默认开启棚拍，确保后续补配 AI Key 重启后可自动生效。
+- SQLite 仅做最小扩展（`items.image_source`、`items.ai_profile` 与 `wardrobe_settings`），不增加额外服务容器；迁移 `005` 为 `wardrobe_settings` 新增 `ai_recognize_default`（`DEFAULT 1`），无行默认视为 `ai_studio_default = 0`（关闭）与 `ai_recognize_default = 1`（开启），老库升级保留已有行的 `ai_studio_default` 原值，且 `PUT /api/items/:id/photo` 在 AI 启用时固定生成 **Studio Shot**。
 - 从 Stage 2 起在 SQLite + 本地磁盘架构下守住扩展防线：照片发布与替换统一收口到 `apps/api/src/photos.ts`，使用不可变扁平 `<uuid>.ext` 键名且替换时保留旧文件（确保在线 `VACUUM INTO` 快照一致）；`apps/api/src/ai/` 始终显式接收 `wardrobeId`，不硬编码单衣橱常量。
 - 未配置 AI Key 时系统平滑退化为纯轨道 A；详情页重生成失败或提交前取消绝不覆盖已有成图；生图并发名额在原生 `sharp` 后处理退出后释放，已发往云端的推理仍可能按上游规则计费。具体环境变量默认值与隐私出机边界见 [API 与数据管理](../../apps/api/DATA.md#生产配置)。

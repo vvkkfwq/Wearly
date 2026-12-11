@@ -19,7 +19,7 @@
 - **三容器形态不变**：保持 `apps/web` + `apps/api` + `apps/cutout`，不引入第 4 个服务容器、独立数据库或对象存储。在标准 `compose.yaml` 中，`api` 始终连接 `edge` 与 `private` 网络（不暴露宿主机端口），`cutout` 仅位于 `private` 内网。
 - **AI 能力收口与演进缝隙**：云端 AI 调用与未来编排统一收口在 `apps/api/src/ai/`；当前默认且唯一实现为火山方舟（`ark`），接口层保留后续扩展其他多模态/生图 Provider 的适配位。
 - **防止标签污染**：AI 推荐标签时优先复用当前衣橱高频已有标签，新建议标签以未勾选虚线态呈现，仅在用户确认并保存单品时原子入库。
-- **数据模型按阶段最小扩展**：已落地 `items.image_source`、`items.ai_profile`（服务端隐藏存储）与 `wardrobe_settings`；Stage 3 按需为 `outfits` 增加 `source_photo_key` 保留灵感原图。扩展防线与文件键约束见 [ADR-0001](adr/0001-dual-track-two-stage-image-pipeline.md#consequences)。
+- **数据模型按阶段最小扩展**：已落地 `items.image_source`、`items.ai_profile`（服务端隐藏存储）与 `wardrobe_settings`（包含 `ai_studio_default`、`ai_recognize_default` 两项录入 AI 开关）；Stage 3 按需为 `outfits` 增加 `source_photo_key` 保留灵感原图。扩展防线与文件键约束见 [ADR-0001](adr/0001-dual-track-two-stage-image-pipeline.md#consequences)。
 
 ---
 
@@ -36,6 +36,13 @@
 - **已合入能力**（PR `#7`，Issues `#1–#6` 已关闭）：交付 `apps/api/src/ai/` 模块、迁移 `004`、衣橱设置页与居中「`＋`」导航布局、录入页双轨并行预览与识图建议、详情页无损棚拍生成/重生成及提交前取消保护，用户向变更见 [CHANGELOG.md](../CHANGELOG.md)。
 - **Stage 2 明确不做**：全身穿搭照批量拆解、`outfits.source_photo_key`、穿搭 Agent、双图切换器、网页端持久化明文 AI Key、多账号/PostgreSQL/S3 改造。
 - **待实机复验**：PR `#7` 交付时的本机（macOS）`apps/api` 与 `apps/web` 门禁已通过；目标 4 核 4 GB Linux Docker 主机的 `sharp` 镜像构建、火山方舟出网及并发内存表现待上线实机确认。
+
+### Stage 2.1：轨道 B-1.5 — 录入体验与 AI 触发解耦（进行中）
+- **入口统一**：**Wardrobe** 底部居中「`＋`」与空状态录入按钮一律先进入 `/pages/capture/index`，未选图前展示简洁上传引导卡，上传回显 **Original Photo** 后再展开品类、**Tag** 与操作区。
+- **迁移 `005` 与双开关**：`wardrobe_settings` 新增 `ai_recognize_default`（默认开启）；`ai_studio_default` 重定义为「录入自动生成 **Studio Shot**」（无行默认关闭，取消对本地 **Cutout** 的关闭前置限制，老库升级保留已有行原值）；双开关各自独立、互不偷跑。
+- **AI 启用时的录入页行为**：绝不自动触发本地 **Cutout** 且正常流隐藏「改用本地抠图」（仅离线纯轨道 A 与 AI 失败兜底保留）；手动棚拍停在「待生成」态（与「已取消当前生成」区分文案），保存仍须透明 **Studio Shot**；品类采用软引导并动态联动生成按钮文案；自动识图沿用暖灰建议条 + 显式「一键采纳」，手动识图提供「开始识图」入口与失败重试提示；生成期间允许直接「换一张」。
+- **详情页换照解绑**：`PUT /api/items/:id/photo` 在配置 AI Key 时直接按 **Item** 已有品类生成 **Studio Shot**，不受 `ai_studio_default` 影响。
+- **明确不做**：后台异步生图队列、Stage 3 全身穿搭照拆解、Stage 4 穿搭 Agent、`items` / `outfits` / `tags` 表结构改动。
 
 ### Stage 3：轨道 B-2 — 全身穿搭照一键拆解（规划纲要）
 - 新增「从穿搭照拆解」独立入口与两步确认流：
