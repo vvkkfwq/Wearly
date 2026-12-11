@@ -152,7 +152,7 @@ test('迁移 004 从 v3 平滑升级并支持 Studio Shot 单品与 wardrobe_set
 
   const upgraded = openDatabase(dbPath, 'production')
   try {
-    assert.equal(upgraded.prepare('PRAGMA user_version').get()?.user_version, 4)
+    assert.equal(upgraded.prepare('PRAGMA user_version').get()?.user_version, 5)
     const row = upgraded.prepare("SELECT image_source, ai_profile FROM items WHERE id = 'v3-item'").get() as {
       image_source: string
       ai_profile: string | null
@@ -172,7 +172,7 @@ test('迁移 004 从 v3 平滑升级并支持 Studio Shot 单品与 wardrobe_set
       "UPDATE items SET image_source = 'studio', ai_profile = ? WHERE id = 'v3-item'",
     ).run(profile)
     upgraded.prepare(
-      "INSERT INTO wardrobe_settings (wardrobe_id, ai_studio_default, updated_at) VALUES ('local', 0, 200)",
+      "INSERT INTO wardrobe_settings (wardrobe_id, ai_studio_default, ai_recognize_default, updated_at) VALUES ('local', 0, 0, 200)",
     ).run()
   } finally {
     upgraded.close()
@@ -190,12 +190,87 @@ test('迁移 004 从 v3 平滑升级并支持 Studio Shot 单品与 wardrobe_set
     }
     assert.equal(item.image_source, 'studio')
     assert.equal(JSON.parse(item.ai_profile!).summary, '米白色棉麻衬衫')
-    const setting = recovered.prepare("SELECT ai_studio_default, updated_at FROM wardrobe_settings WHERE wardrobe_id = 'local'").get() as {
+    const setting = recovered.prepare("SELECT ai_studio_default, ai_recognize_default, updated_at FROM wardrobe_settings WHERE wardrobe_id = 'local'").get() as {
       ai_studio_default: number
+      ai_recognize_default: number
       updated_at: number
     }
     assert.equal(setting.ai_studio_default, 0)
+    assert.equal(setting.ai_recognize_default, 0)
     assert.equal(setting.updated_at, 200)
+  } finally {
+    recovered.close()
+  }
+})
+
+test('迁移 005 从 v4 平滑升级保留已有 ai_studio_default 原值并支持 ai_recognize_default 与 VACUUM INTO 快照备份恢复', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'wearly-migration-005-'))
+  t.after(() => rmSync(root, { force: true, recursive: true }))
+  const dataDir = join(root, 'data')
+  const photosDir = join(dataDir, 'photos')
+  const dbPath = join(dataDir, DB_FILENAME)
+  mkdirSync(photosDir, { recursive: true })
+
+  // 先手工构建一个 v4 数据库，包含 ai_studio_default = 1 与 0 的已有设置行
+  const v4 = new DatabaseSync(dbPath, { enableForeignKeyConstraints: true })
+  try {
+    for (const name of ['001-initial.sql', '002-outfits.sql', '003-tags.sql', '004-ai-studio.sql']) {
+      v4.exec(readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'))
+    }
+    v4.exec("INSERT INTO app_metadata (key, value) VALUES ('environment', 'production')")
+    v4.exec("INSERT INTO wardrobes (id) VALUES ('local'), ('legacy-off')")
+    v4.exec(`
+      INSERT INTO items (id, wardrobe_id, category, original_key, cutout_key, created_at, cutout_status, image_source)
+      VALUES ('v4-item', 'local', 'outer', 'orig.jpg', 'studio.webp', 100, 'done', 'studio')
+    `)
+    v4.exec(`
+      INSERT INTO wardrobe_settings (wardrobe_id, ai_studio_default, updated_at)
+      VALUES ('local', 1, 150), ('legacy-off', 0, 160)
+    `)
+    assert.equal(v4.prepare('PRAGMA user_version').get()?.user_version, 4)
+  } finally {
+    v4.close()
+  }
+
+  writeFileSync(join(photosDir, 'orig.jpg'), readFileSync(new URL('../test/photo.jpg', import.meta.url)))
+  writeFileSync(join(photosDir, 'studio.webp'), readFileSync(new URL('../seed/photos/o1.webp', import.meta.url)))
+
+  const upgraded = openDatabase(dbPath, 'production')
+  try {
+    assert.equal(upgraded.prepare('PRAGMA user_version').get()?.user_version, 5)
+    const localBefore = upgraded.prepare(
+      "SELECT ai_studio_default, ai_recognize_default, updated_at FROM wardrobe_settings WHERE wardrobe_id = 'local'",
+    ).get() as { ai_studio_default: number; ai_recognize_default: number; updated_at: number }
+    assert.deepEqual({ ...localBefore }, { ai_studio_default: 1, ai_recognize_default: 1, updated_at: 150 })
+
+    const legacyOff = upgraded.prepare(
+      "SELECT ai_studio_default, ai_recognize_default, updated_at FROM wardrobe_settings WHERE wardrobe_id = 'legacy-off'",
+    ).get() as { ai_studio_default: number; ai_recognize_default: number; updated_at: number }
+    assert.deepEqual({ ...legacyOff }, { ai_studio_default: 0, ai_recognize_default: 1, updated_at: 160 })
+
+    upgraded.prepare(
+      "UPDATE wardrobe_settings SET ai_recognize_default = 0, updated_at = 220 WHERE wardrobe_id = 'local'",
+    ).run()
+  } finally {
+    upgraded.close()
+  }
+
+  const snapshot = join(root, 'snapshot')
+  const restored = join(root, 'restored')
+  backup(dataDir, snapshot)
+  restore(snapshot, restored)
+  const recovered = openDatabase(join(restored, DB_FILENAME), 'production')
+  try {
+    assert.equal(recovered.prepare('PRAGMA user_version').get()?.user_version, 5)
+    const localRecovered = recovered.prepare(
+      "SELECT ai_studio_default, ai_recognize_default, updated_at FROM wardrobe_settings WHERE wardrobe_id = 'local'",
+    ).get() as { ai_studio_default: number; ai_recognize_default: number; updated_at: number }
+    assert.deepEqual({ ...localRecovered }, { ai_studio_default: 1, ai_recognize_default: 0, updated_at: 220 })
+
+    const legacyRecovered = recovered.prepare(
+      "SELECT ai_studio_default, ai_recognize_default, updated_at FROM wardrobe_settings WHERE wardrobe_id = 'legacy-off'",
+    ).get() as { ai_studio_default: number; ai_recognize_default: number; updated_at: number }
+    assert.deepEqual({ ...legacyRecovered }, { ai_studio_default: 0, ai_recognize_default: 1, updated_at: 160 })
   } finally {
     recovered.close()
   }

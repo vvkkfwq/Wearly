@@ -35,16 +35,34 @@
             :is="'button'"
             type="button"
             class="setting-row border-top"
-            :class="{ disabled: !canToggleStudioDefault || saving }"
-            :aria-disabled="!canToggleStudioDefault || saving"
-            :aria-pressed="effectiveToggleOn"
-            @click="onToggleStudioDefault"
+            :class="{ disabled: !canToggleAi || saving }"
+            :aria-disabled="!canToggleAi || saving"
+            :aria-pressed="effectiveStudioOn"
+            @click="onToggleSetting('aiStudioDefault')"
           >
             <view class="setting-copy">
-              <text class="setting-title">录入默认生成棚拍图</text>
-              <text class="setting-sub">{{ toggleSubtitle }}</text>
+              <text class="setting-title">录入自动生成棚拍图</text>
+              <text class="setting-sub">{{ studioSubtitle }}</text>
             </view>
-            <span class="switch-track" :class="{ on: effectiveToggleOn }">
+            <span class="switch-track" :class="{ on: effectiveStudioOn }">
+              <span class="switch-thumb" />
+            </span>
+          </component>
+
+          <component
+            :is="'button'"
+            type="button"
+            class="setting-row border-top"
+            :class="{ disabled: !canToggleAi || saving }"
+            :aria-disabled="!canToggleAi || saving"
+            :aria-pressed="effectiveRecognizeOn"
+            @click="onToggleSetting('aiRecognizeDefault')"
+          >
+            <view class="setting-copy">
+              <text class="setting-title">录入自动 AI 识图建议</text>
+              <text class="setting-sub">{{ recognizeSubtitle }}</text>
+            </view>
+            <span class="switch-track" :class="{ on: effectiveRecognizeOn }">
               <span class="switch-thumb" />
             </span>
           </component>
@@ -99,7 +117,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import { getSession, logout, type AuthSession } from '@/api/auth'
 import { ApiError, isUnauthorizedError } from '@/api/http'
 import { getSettings, updateSettings } from '@/api/settings'
-import { effectiveAiStudioDefault, type WardrobeSettings } from '@/domain/types'
+import { effectiveAiRecognizeDefault, effectiveAiStudioDefault, type WardrobeSettings } from '@/domain/types'
 
 const settings = ref<WardrobeSettings | null>(null)
 const session = ref<AuthSession | null>(null)
@@ -119,25 +137,34 @@ const statusBadgeText = computed(() => {
   return providerDisplayName.value ? `已就绪 · ${providerDisplayName.value}` : '已就绪'
 })
 
-const canToggleStudioDefault = computed(() =>
-  Boolean(settings.value?.aiEnabled && settings.value?.cutoutEnabled),
-)
+const canToggleAi = computed(() => Boolean(settings.value?.aiEnabled))
 
-const effectiveToggleOn = computed(() =>
+const effectiveStudioOn = computed(() =>
   settings.value ? effectiveAiStudioDefault(settings.value) : false,
 )
 
-const toggleSubtitle = computed(() => {
+const effectiveRecognizeOn = computed(() =>
+  settings.value ? effectiveAiRecognizeDefault(settings.value) : false,
+)
+
+const studioSubtitle = computed(() => {
   if (!settings.value) return ''
   if (!settings.value.aiEnabled) {
     return '接入 AI 服务后即可开启'
   }
-  if (!settings.value.cutoutEnabled) {
-    return '当前仅使用 AI 棚拍，已保持默认开启'
-  }
   return settings.value.aiStudioDefault
-    ? '选图后直接生成影棚单品图，会消耗 AI 额度'
-    : '优先使用免费本地抠图，可按需手动转为棚拍'
+    ? '选图后自动生成 AI 棚拍图，会消耗 AI 额度'
+    : '选图后停留在原图，选好品类再手动生成棚拍图'
+})
+
+const recognizeSubtitle = computed(() => {
+  if (!settings.value) return ''
+  if (!settings.value.aiEnabled) {
+    return '接入 AI 服务后即可开启'
+  }
+  return settings.value.aiRecognizeDefault
+    ? '选图后自动识别品类与标签，会消耗 AI 额度'
+    : '选图后不自动识图，可在录入页手动点击「开始识图」'
 })
 
 async function load() {
@@ -164,26 +191,20 @@ function goBack() {
   }
 }
 
-async function onToggleStudioDefault() {
+async function onToggleSetting(key: 'aiStudioDefault' | 'aiRecognizeDefault') {
   if (!settings.value || saving.value) return
   if (!settings.value.aiEnabled) {
     uni.showToast({ title: '请先在服务端接入 AI 服务', icon: 'none' })
     return
   }
-  if (!settings.value.cutoutEnabled) {
-    uni.showToast({ title: '未启用本地抠图，无法关闭', icon: 'none' })
-    return
-  }
 
-  const next = !settings.value.aiStudioDefault
+  const next = !settings.value[key]
   saving.value = true
   try {
-    settings.value = await updateSettings({ aiStudioDefault: next })
+    settings.value = await updateSettings({ [key]: next })
   } catch (error) {
     if (isUnauthorizedError(error)) return
-    if (error instanceof ApiError && error.code === 'cutout_unavailable') {
-      uni.showToast({ title: '未启用本地抠图，无法关闭', icon: 'none' })
-    } else if (error instanceof ApiError && error.code === 'ai_unavailable') {
+    if (error instanceof ApiError && error.code === 'ai_unavailable') {
       uni.showToast({ title: 'AI 服务暂不可用', icon: 'none' })
     } else {
       uni.showToast({ title: '保存失败，请重试', icon: 'none' })

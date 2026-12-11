@@ -1,22 +1,39 @@
 <template>
   <view class="catalog-page capture-page">
-    <CatalogPageHeader title="录入单品" @back="goBack" />
+    <CatalogPageHeader :title="candidatePhoto ? '确认照片' : '录入单品'" @back="goBack" />
 
-    <view v-if="!shot" class="upload-empty">
+    <section v-if="candidatePhoto" ref="photoConfirmation" tabindex="-1" aria-label="确认照片">
+      <div class="photo-confirm-preview garment-surface">
+        <img
+          :key="candidatePhoto.url"
+          :src="candidatePhoto.url"
+          :alt="candidateStatus === 'error' ? '' : '待确认的衣物照片'"
+          @load="onCandidateImage($event, 'ready')"
+          @error="onCandidateImage($event, 'error')"
+        />
+      </div>
+      <p v-if="candidateStatus === 'error'" class="photo-confirm-error" role="alert">
+        无法预览这张照片，请重新选择。
+      </p>
+      <div class="actions photo-confirm-actions">
+        <component :is="'button'" type="button" class="photo-reselect" @click="pickPhoto">重新选</component>
+        <component
+          :is="'button'"
+          type="button"
+          class="catalog-action"
+          :disabled="candidateStatus !== 'ready'"
+          @click="confirmPhoto"
+        >
+          使用这张
+        </component>
+      </div>
+    </section>
+
+    <view v-else-if="!shot" class="upload-empty">
       <view class="upload-card garment-surface">
         <image class="upload-icon" src="/static/camera.svg" mode="aspectFit" aria-hidden="true" />
         <text class="upload-title">拍摄或导入衣物照片</text>
-        <text class="upload-sub">
-          {{
-            settingsStatus === 'loading'
-              ? '正在读取衣橱设置…'
-              : settingsStatus === 'failed'
-                ? '暂时无法读取衣橱设置，请重试后再录入'
-                : effectiveAiStudioDefault(settings)
-                  ? '自动生成影棚平铺图并识别品类标签，上身照也适用'
-                  : '自动去除背景，支持同时选择品类与标签'
-          }}
-        </text>
+        <text class="upload-sub">{{ uploadGuideSubtitle }}</text>
         <component
           v-if="settingsStatus === 'failed'"
           :is="'button'"
@@ -40,8 +57,8 @@
     </view>
 
     <template v-else>
-      <view class="shot" :class="{ 'garment-surface': Boolean(preview.url) }">
-        <view class="shot-pad">
+      <view class="shot garment-surface">
+        <view class="shot-pad" :class="{ original: !preview.url }">
           <image
             class="preview"
             :class="{ cutout: Boolean(preview.url) }"
@@ -50,8 +67,8 @@
           />
         </view>
         <CutoutProgress v-if="isProcessing" :label="progressLabel" />
+        <span v-if="!preview.url" class="source-pill">原图</span>
         <component
-          v-if="!isProcessing"
           :is="'button'"
           type="button"
           class="floating-rephoto"
@@ -65,8 +82,8 @@
       <!-- 方案 C：画布下方定向操作条 -->
       <view class="guided-strip">
         <view class="guided-copy">
-          <text class="guided-title">{{ stripTitle }}</text>
-          <text class="guided-sub">{{ stripSubtitle }}</text>
+          <text class="guided-title">{{ stripCopy.title }}</text>
+          <text class="guided-sub">{{ stripCopy.subtitle }}</text>
         </view>
         <view class="strip-actions">
           <template v-if="settingsStatus === 'loading'">
@@ -79,28 +96,17 @@
               重试设置
             </component>
           </template>
-          <template v-else-if="isProcessing">
-            <template v-if="preview.activeWork === 'studio'">
-              <component
-                v-if="settings.cutoutEnabled && !preview.priorReady"
-                :is="'button'"
-                type="button"
-                class="strip-btn"
-                @click="switchToLocalCutout"
-              >
-                改用本地抠图
-              </component>
-              <component
-                :is="'button'"
-                type="button"
-                class="strip-btn"
-                @click="cancelActiveWork"
-              >
-                取消
-              </component>
-            </template>
+          <template v-else-if="actionVisibility.showCancelStudio">
+            <component
+              :is="'button'"
+              type="button"
+              class="strip-btn"
+              @click="cancelActiveWork"
+            >
+              取消
+            </component>
           </template>
-          <template v-else-if="!settings.aiEnabled">
+          <template v-else-if="actionVisibility.showStudioDisabledHint">
             <component
               :is="'button'"
               type="button"
@@ -111,17 +117,7 @@
               AI 转为棚拍图
             </component>
           </template>
-          <template v-else>
-            <component
-              v-if="settings.cutoutEnabled && (preview.state === 'idle' || preview.state === 'expired')"
-              :is="'button'"
-              type="button"
-              class="strip-btn"
-              :disabled="saving || !settingsReady"
-              @click="switchToLocalCutout"
-            >
-              改用本地抠图
-            </component>
+          <template v-else-if="actionVisibility.showStudioAction">
             <component
               :is="'button'"
               type="button"
@@ -129,21 +125,21 @@
               :disabled="saving || !settingsReady"
               @click="onStudioAction"
             >
-              {{ studioBtnLabel }}
+              {{ stripCopy.studioButtonLabel }}
             </component>
           </template>
         </view>
       </view>
 
       <view v-if="preview.state === 'expired'" class="notice-banner" role="status">
-        <text class="notice-text">棚拍预览已过期，请重新生成{{ settings.cutoutEnabled ? '或改用本地抠图' : '' }}后再保存。</text>
+        <text class="notice-text">棚拍预览已过期，请重新生成后再保存。</text>
       </view>
 
       <view v-else-if="preview.state === 'error'" class="error-banner" role="alert">
         <text class="error-text">{{ errorBannerText }}</text>
         <view class="error-actions">
           <component
-            v-if="preview.errorKind === 'studio' && settings.cutoutEnabled"
+            v-if="actionVisibility.showLocalCutoutFallback"
             :is="'button'"
             type="button"
             class="inline-retry"
@@ -163,7 +159,7 @@
             重试棚拍
           </component>
           <component
-            v-if="preview.errorKind === 'cutout' && settings.cutoutEnabled"
+            v-if="actionVisibility.showLocalCutoutRetry"
             :is="'button'"
             type="button"
             class="inline-retry"
@@ -175,20 +171,57 @@
         </view>
       </view>
 
-      <!-- 方案 C：暖灰 AI 识图建议横幅（采纳后收起为紧凑的 ✓ 已采纳状态） -->
+      <!-- 方案 C：暖灰 AI 识图建议条（支持自动/手动触发、错误重试与采纳收起） -->
       <view
-        v-if="settings.aiEnabled && (recognizeState === 'running' || hasAiSuggestions)"
+        v-if="settings.aiEnabled && showAiBrief"
         class="ai-brief"
-        :class="{ adopted: isAiAdopted }"
+        :class="{
+          adopted: isAiAdopted,
+          manual: recognizeState === 'idle',
+          error: recognizeState === 'error',
+        }"
+        :role="recognizeState === 'error' ? 'alert' : undefined"
       >
         <text v-if="isAiAdopted" class="brief-adopted">✓ 已采纳 AI 识图建议</text>
+        <template v-else-if="recognizeState === 'idle'">
+          <view class="brief-copy">
+            <text class="brief-eyebrow">AI 识图建议</text>
+            <text class="brief-text">可识别品类并推荐标签（会消耗 AI 额度）</text>
+          </view>
+          <component
+            :is="'button'"
+            type="button"
+            class="manual-recognize-btn"
+            :disabled="saving || !settingsReady"
+            @click="onManualRecognize"
+          >
+            开始识图
+          </component>
+        </template>
+        <template v-else-if="recognizeState === 'error'">
+          <view class="brief-copy">
+            <text class="brief-eyebrow">AI 识图失败</text>
+            <text class="brief-text">{{ recognizeErrorText }}</text>
+          </view>
+          <component
+            v-if="recognizeErrorKind !== 'photo'"
+            :is="'button'"
+            type="button"
+            class="inline-retry"
+            :disabled="saving || !settingsReady"
+            @click="onManualRecognize"
+          >
+            重试识图
+          </component>
+        </template>
         <template v-else>
           <view class="brief-copy">
             <text class="brief-eyebrow">AI 识图建议</text>
             <text v-if="recognizeState === 'running'" class="brief-text">
               正在分析单品品类与标签…
             </text>
-            <text v-else class="brief-text">{{ aiBriefSummary }}</text>
+            <text v-else-if="hasAiSuggestions" class="brief-text">{{ aiBriefSummary }}</text>
+            <text v-else class="brief-text">未识别出明确的品类或标签，请手动选择</text>
           </view>
           <component
             v-if="recognizeState === 'done' && canOneTapAdopt"
@@ -265,7 +298,9 @@
           :is="'button'"
           type="button"
           class="catalog-action primary-save"
-          :disabled="!canSave"
+          :class="{ blocked: !canSave && !saving && !creatingTag }"
+          :disabled="saving || creatingTag"
+          :aria-disabled="!canSave"
           @click="save('again')"
         >
           {{ saving ? '正在保存…' : (creatingTag ? '正在创建标签…' : '存好，再拍一件') }}
@@ -274,7 +309,9 @@
           :is="'button'"
           type="button"
           class="secondary-save"
-          :disabled="!canSave"
+          :class="{ blocked: !canSave && !saving && !creatingTag }"
+          :disabled="saving || creatingTag"
+          :aria-disabled="!canSave"
           @click="save('done')"
         >
           存好，回衣橱
@@ -289,12 +326,20 @@
       :message="regenConfirmMessage"
       @confirm="confirmRegenerateStudio"
     />
+
+    <CatalogPopup
+      v-model:open="confirmLeaveOpen"
+      :title="leavePrompt?.title ?? '确认离开？'"
+      :confirm-label="leavePrompt?.confirmLabel ?? '仍要离开'"
+      :message="leavePrompt?.message"
+      @confirm="confirmLeave"
+    />
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance, ref, shallowRef } from 'vue'
-import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { onShow, onUnload } from '@dcloudio/uni-app'
 import CatalogPageHeader from '@/components/CatalogPageHeader.vue'
 import CatalogPopup from '@/components/CatalogPopup.vue'
 import CutoutProgress from '@/components/CutoutProgress.vue'
@@ -314,9 +359,15 @@ import {
   createInitialPreviewMachine,
   finishPreviewFailure,
   finishPreviewSuccess,
+  getCaptureActionVisibility,
+  getCaptureStripCopy,
+  getSaveBlockedMessage,
+  getUploadGuideSubtitle,
   isCurrentRequest,
   markPreviewExpired,
   pruneCreatedTagFromSuggestions,
+  resolveAutoCapturePlan,
+  shouldAbortBeforePhotoPick,
   startNewPhoto,
   toggleSuggestedNewTag,
   type CapturePreviewMachine,
@@ -325,16 +376,19 @@ import {
 import { CATEGORIES, categoryLabel } from '@/domain/categories'
 import { waitForMinimumCutoutProgress } from '@/domain/cutoutProgress'
 import { normalizeImage } from '@/domain/normalizeImage'
+import { createBrowserLeaveGuardEnv, createLeaveGuard, getCaptureLeavePrompt } from '@/domain/leaveGuard'
 import { pickGarmentPhoto } from '@/domain/pickGarmentPhoto'
 import { MAX_ENTITY_TAGS, tagNameKey } from '@/domain/tags'
-import { effectiveAiStudioDefault, type Category, type ImageSource, type Tag, type WardrobeSettings } from '@/domain/types'
+import type { Category, ImageSource, Tag, WardrobeSettings } from '@/domain/types'
 
 type Shot = { url: string; jpeg: Promise<Blob> }
+type CandidatePhoto = { url: string; file: Blob }
 
 const FALLBACK_SETTINGS: WardrobeSettings = {
   aiEnabled: false,
   aiProvider: null,
   aiStudioDefault: false,
+  aiRecognizeDefault: true,
   cutoutEnabled: false,
 }
 
@@ -349,6 +403,10 @@ const settingsStatus = computed(() => settingsSnapshot.value.status)
 const settingsReady = computed(() => settingsStatus.value === 'ready' && settingsSnapshot.value.settings !== null)
 const settings = computed<WardrobeSettings>(() => settingsSnapshot.value.settings ?? FALLBACK_SETTINGS)
 const shot = shallowRef<Shot | null>(null)
+const candidatePhoto = shallowRef<CandidatePhoto | null>(null)
+const candidateStatus = ref<'loading' | 'ready' | 'error'>('loading')
+const photoConfirmation = ref<HTMLElement | null>(null)
+let pageUnloaded = false
 const preview = ref<CapturePreviewMachine>(createInitialPreviewMachine())
 let previewRequest: AbortController | undefined
 let recognizeRequest: AbortController | undefined
@@ -357,33 +415,63 @@ const picked = ref<Category | null>(null)
 const tags = ref<Tag[]>([])
 const tagsFailed = ref(false)
 let tagsVersion = 0
+let tagsInFlight: Promise<void> | null = null
 const creatingTag = ref(false)
 const selectedTagIds = ref<string[]>([])
 const saving = ref(false)
 const confirmRegenOpen = ref(false)
+const confirmLeaveOpen = ref(false)
 
-const recognizeState = ref<'idle' | 'running' | 'done'>('idle')
+const recognizeState = ref<'idle' | 'running' | 'done' | 'error'>('idle')
+const recognizeTrigger = ref<'auto' | 'manual' | null>(null)
+const recognizeErrorKind = ref<'photo' | 'ai' | null>(null)
 const aiSuggestedCategory = ref<Category | null>(null)
 const aiMatchedTagIds = ref<string[]>([])
 const suggestedNewTags = ref<string[]>([])
 const checkedNewTagNames = ref<string[]>([])
 
-// 在 setup 阶段立即拉取设置，并与 onShow / eventChannel 共用同一个在途请求。
+// 在 setup 阶段立即预加载设置与标签，并与 onShow 共用同一个在途请求。
 void settingsLoader.load()
+void loadTags()
 
-const page = getCurrentInstance()?.proxy as { getOpenerEventChannel(): UniApp.EventChannel } | null | undefined
-onLoad(() => page?.getOpenerEventChannel()?.once('photo', setPhoto))
 onShow(() => {
   void settingsLoader.load({ force: true })
   void loadTags()
 })
 onUnload(() => {
+  pageUnloaded = true
+  leaveGuard.dispose()
+  discardCandidatePhoto()
   clearPhoto()
 })
+watch(photoConfirmation, (element) => element?.focus(), { flush: 'post' })
 
 const isProcessing = computed(() => preview.value.state === 'processing')
 const isReadyStudio = computed(() => preview.value.state === 'ready' && preview.value.source === 'studio')
 const canSave = computed(() => canSavePreview(preview.value, saving.value, creatingTag.value))
+const saveBlockedMessage = computed(() => getSaveBlockedMessage(preview.value, settings.value))
+const leavePrompt = computed(() =>
+  getCaptureLeavePrompt({
+    saving: saving.value,
+    preview: preview.value,
+    recognizeRunning: recognizeState.value === 'running',
+  }),
+)
+const leaveGuard = createLeaveGuard({
+  env: createBrowserLeaveGuardEnv(() => getCurrentPages().length > 1),
+  onLeaveAttempt: () => {
+    confirmRegenOpen.value = false
+    confirmLeaveOpen.value = true
+  },
+})
+watch(
+  leavePrompt,
+  (prompt) => {
+    leaveGuard.sync(Boolean(prompt))
+    if (!prompt) confirmLeaveOpen.value = false
+  },
+  { immediate: true },
+)
 
 const progressLabel = computed(() =>
   preview.value.activeWork === 'studio' ? '正在生成 AI 棚拍图…' : '正在本地去背景…',
@@ -440,60 +528,37 @@ const tagSelectionHint = computed(() => {
   return `已选 ${existingCount} 个`
 })
 
-const stripTitle = computed(() => {
-  if (settingsStatus.value === 'loading') return '正在读取衣橱设置'
-  if (settingsStatus.value === 'failed') return '无法读取衣橱设置'
-  if (isProcessing.value) {
-    return preview.value.activeWork === 'studio' ? '正在生成 AI 棚拍图' : '正在本地去背景'
+const uploadGuideSubtitle = computed(() =>
+  getUploadGuideSubtitle(settingsStatus.value, settings.value),
+)
+
+const showAiBrief = computed(() => {
+  if (!settingsReady.value || !settings.value.aiEnabled) return false
+  if (recognizeState.value === 'idle') {
+    return !(preview.value.state === 'error' && preview.value.errorKind === 'photo')
   }
-  if (!settings.value.aiEnabled) return 'AI 棚拍图'
-  if (preview.value.state === 'idle') return '已取消当前生成'
-  if (preview.value.state === 'expired') return '棚拍预览已过期'
-  if (isReadyStudio.value) return '上身照或同框提取有偏差？'
-  return '一键转为 AI 棚拍图'
+  if (recognizeState.value === 'running' || recognizeState.value === 'error') return true
+  return hasAiSuggestions.value || recognizeTrigger.value === 'manual'
 })
 
-const stripSubtitle = computed(() => {
-  if (settingsStatus.value === 'loading') {
-    return '读取完成后将按您的衣橱偏好自动处理照片'
-  }
-  if (settingsStatus.value === 'failed') {
-    return '暂未获取到 AI 与抠图服务状态，请点击右侧重试'
-  }
-  if (isProcessing.value) {
-    if (preview.value.activeWork === 'studio') {
-      return settings.value.cutoutEnabled && !preview.value.priorReady
-        ? '可随时取消或改用免费本地抠图'
-        : '可随时取消，不会覆盖已有预览'
-    }
-    return '免费本地抠图中，可同时选择品类与标签'
-  }
-  if (!settings.value.aiEnabled) return '当前使用免费本地实拍抠图 · 需服务端配置 AI Key'
-  if (preview.value.state === 'idle') {
-    return settings.value.cutoutEnabled
-      ? '可重新生成棚拍图（会消耗 AI 额度），或改用免费本地抠图'
-      : '请重新生成 AI 棚拍图后再保存（会消耗 AI 额度）'
-  }
-  if (preview.value.state === 'expired') {
-    return '请重新生成棚拍图后再保存（会消耗 AI 额度）'
-  }
-  if (picked.value) {
-    return `将按所选品类「${categoryLabel(picked.value)}」定向提取（会消耗 AI 额度）`
-  }
-  return '默认提取主体衣物，先选品类可定向提取（会消耗 AI 额度）'
-})
+const recognizeErrorText = computed(() =>
+  recognizeErrorKind.value === 'photo'
+    ? '无法读取这张照片，请换一张重试。'
+    : '未能获取品类与标签建议，请重试或手动选择。',
+)
 
-const studioBtnLabel = computed(() => {
-  if (preview.value.state === 'error') return '重试棚拍'
-  if (preview.value.state === 'expired') return '重新生成棚拍'
-  if (preview.value.state === 'ready' && preview.value.source === 'studio') {
-    return picked.value ? `按「${categoryLabel(picked.value)}」重生成` : '重生成棚拍'
-  }
-  if (preview.value.state === 'ready' && preview.value.source === 'cutout') {
-    return picked.value ? `按「${categoryLabel(picked.value)}」转棚拍` : 'AI 转为棚拍图'
-  }
-  return '生成棚拍'
-})
+const actionVisibility = computed(() =>
+  getCaptureActionVisibility(preview.value, settings.value),
+)
+
+const stripCopy = computed(() =>
+  getCaptureStripCopy({
+    settingsStatus: settingsStatus.value,
+    settings: settings.value,
+    preview: preview.value,
+    categoryName: picked.value ? categoryLabel(picked.value) : null,
+  }),
+)
 
 const errorBannerText = computed(() => {
   if (preview.value.errorKind === 'photo') return '无法读取这张照片，请换一张重试。'
@@ -510,16 +575,23 @@ function revokeObjectUrl(url: string | null | undefined) {
 }
 
 async function loadTags() {
+  if (tagsInFlight) return tagsInFlight
   const version = ++tagsVersion
-  try {
-    const freshTags = await listTags()
-    if (version !== tagsVersion) return
-    tags.value = freshTags
-    tagsFailed.value = false
-  } catch {
-    if (version !== tagsVersion) return
-    tagsFailed.value = true
-  }
+  const pending = (async () => {
+    try {
+      const freshTags = await listTags()
+      if (version !== tagsVersion) return
+      tags.value = freshTags
+      tagsFailed.value = false
+    } catch {
+      if (version !== tagsVersion) return
+      tagsFailed.value = true
+    }
+  })().finally(() => {
+    if (tagsInFlight === pending) tagsInFlight = null
+  })
+  tagsInFlight = pending
+  return pending
 }
 
 function onTagCreated(tag: Tag) {
@@ -581,6 +653,11 @@ function abortPreviewRequest() {
 function abortRecognizeRequest() {
   recognizeRequest?.abort()
   recognizeRequest = undefined
+  if (recognizeState.value === 'running') {
+    recognizeState.value = 'idle'
+    recognizeTrigger.value = null
+    recognizeErrorKind.value = null
+  }
 }
 
 function clearPhoto() {
@@ -596,20 +673,30 @@ function clearPhoto() {
   picked.value = null
   selectedTagIds.value = []
   recognizeState.value = 'idle'
+  recognizeTrigger.value = null
+  recognizeErrorKind.value = null
   aiSuggestedCategory.value = null
   aiMatchedTagIds.value = []
   suggestedNewTags.value = []
   checkedNewTagNames.value = []
 }
 
-async function runRecognize(source: Shot, photoGen: number) {
+async function runRecognize(source: Shot, photoGen: number, trigger: 'auto' | 'manual') {
   abortRecognizeRequest()
   const controller = new AbortController()
   recognizeRequest = controller
+  recognizeTrigger.value = trigger
+  recognizeErrorKind.value = null
   recognizeState.value = 'running'
+  aiSuggestedCategory.value = null
+  aiMatchedTagIds.value = []
+  suggestedNewTags.value = []
+  checkedNewTagNames.value = []
+  let failureKind: 'photo' | 'ai' = 'photo'
   try {
     const jpeg = await source.jpeg
     if (controller.signal.aborted || preview.value.photoGen !== photoGen) return
+    failureKind = 'ai'
     const result = await recognizeItem(jpeg, controller.signal)
     if (controller.signal.aborted || preview.value.photoGen !== photoGen) return
     aiSuggestedCategory.value = result.category
@@ -618,12 +705,20 @@ async function runRecognize(source: Shot, photoGen: number) {
     const existingKeys = new Set(tags.value.map((tag) => tagNameKey(tag.name)))
     suggestedNewTags.value = result.suggestedNewTags.filter((name) => !existingKeys.has(tagNameKey(name)))
     recognizeState.value = 'done'
-  } catch {
-    if (controller.signal.aborted || preview.value.photoGen !== photoGen) return
-    recognizeState.value = 'idle'
+  } catch (error) {
+    if (controller.signal.aborted || isAbortError(error) || preview.value.photoGen !== photoGen) return
+    if (isUnauthorizedError(error)) return
+    recognizeErrorKind.value = failureKind
+    recognizeState.value = 'error'
   } finally {
     if (recognizeRequest === controller) recognizeRequest = undefined
   }
+}
+
+function onManualRecognize() {
+  if (saving.value || !shot.value || !settingsReady.value || !settings.value.aiEnabled) return
+  if (recognizeState.value === 'running') return
+  void runRecognize(shot.value, preview.value.photoGen, 'manual')
 }
 
 async function runPreview(kind: ImageSource, source: Shot, category?: Category) {
@@ -713,7 +808,7 @@ function switchToLocalCutout() {
   void runPreview('cutout', shot.value)
 }
 
-function goBack() {
+function performLeave() {
   if (getCurrentPages().length > 1) {
     uni.navigateBack()
   } else {
@@ -721,8 +816,53 @@ function goBack() {
   }
 }
 
+function goBack() {
+  if (candidatePhoto.value) {
+    discardCandidatePhoto()
+    return
+  }
+  if (leavePrompt.value) {
+    confirmRegenOpen.value = false
+    confirmLeaveOpen.value = true
+    return
+  }
+  leaveGuard.leaveImmediately(performLeave)
+}
+
+function confirmLeave() {
+  confirmLeaveOpen.value = false
+  abortPreviewRequest()
+  abortRecognizeRequest()
+  leaveGuard.leaveImmediately(performLeave)
+}
+
 function pickPhoto() {
-  pickGarmentPhoto(setPhoto)
+  if (saving.value) return
+  if (shouldAbortBeforePhotoPick(preview.value)) cancelActiveWork()
+  pickGarmentPhoto((file) => {
+    if (pageUnloaded) return
+    discardCandidatePhoto()
+    candidateStatus.value = 'loading'
+    candidatePhoto.value = { url: URL.createObjectURL(file), file }
+  })
+}
+
+function discardCandidatePhoto() {
+  if (!candidatePhoto.value) return
+  revokeObjectUrl(candidatePhoto.value.url)
+  candidatePhoto.value = null
+}
+
+function onCandidateImage(event: Event, status: 'ready' | 'error') {
+  const image = event.target as HTMLImageElement
+  if (image.src === candidatePhoto.value?.url) candidateStatus.value = status
+}
+
+function confirmPhoto() {
+  const photo = candidatePhoto.value
+  if (!photo || candidateStatus.value !== 'ready') return
+  candidatePhoto.value = null
+  void setPhoto(photo)
 }
 
 async function dispatchAutoWorkForPhoto(source: Shot, gen: number, startWorkSeq: number) {
@@ -730,17 +870,16 @@ async function dispatchAutoWorkForPhoto(source: Shot, gen: number, startWorkSeq:
   if (!currentSettings) return
   if (shot.value !== source || !canAutoDispatchPreview(preview.value, gen, startWorkSeq)) return
 
-  if (effectiveAiStudioDefault(currentSettings)) {
-    void runPreview('studio', source)
-  } else if (currentSettings.cutoutEnabled) {
-    void runPreview('cutout', source)
-  } else {
-    const failed = finishPreviewFailure(preview.value, gen, preview.value.workSeq, 'cutout')
+  const plan = resolveAutoCapturePlan(currentSettings)
+  if (plan.previewWork) {
+    void runPreview(plan.previewWork, source)
+  } else if (plan.previewError) {
+    const failed = finishPreviewFailure(preview.value, gen, preview.value.workSeq, plan.previewError)
     preview.value = failed.next
   }
 
-  if (currentSettings.aiEnabled) {
-    void runRecognize(source, gen)
+  if (plan.runRecognize) {
+    void runRecognize(source, gen, 'auto')
   }
 }
 
@@ -758,16 +897,30 @@ async function retryLoadSettings() {
   }
 }
 
-async function setPhoto(file: Blob) {
+async function setPhoto(photo: CandidatePhoto) {
   clearPhoto()
-  const source: Shot = { url: URL.createObjectURL(file), jpeg: normalizeImage(file) }
+  const source: Shot = { url: photo.url, jpeg: normalizeImage(photo.file) }
   shot.value = source
-  await dispatchAutoWorkForPhoto(source, preview.value.photoGen, preview.value.workSeq)
+  const gen = preview.value.photoGen
+  const startWorkSeq = preview.value.workSeq
+  void source.jpeg.catch(() => {
+    if (shot.value !== source || preview.value.photoGen !== gen) return
+    if (preview.value.state === 'idle' && preview.value.workSeq === startWorkSeq) {
+      const outcome = finishPreviewFailure(preview.value, gen, startWorkSeq, 'photo')
+      preview.value = outcome.next
+      revokeObjectUrl(outcome.revokeUrl)
+    }
+  })
+  await dispatchAutoWorkForPhoto(source, gen, startWorkSeq)
 }
 
 async function save(next: 'again' | 'done') {
   const source = shot.value
-  if (!source || !canSave.value) return
+  if (!source || saving.value || creatingTag.value) return
+  if (!canSave.value) {
+    uni.showToast({ title: saveBlockedMessage.value ?? '请先生成透明成图后再保存', icon: 'none' })
+    return
+  }
   if (!picked.value) {
     uni.showToast({ title: '请先选择品类', icon: 'none' })
     return
@@ -806,7 +959,7 @@ async function save(next: 'again' | 'done') {
   }
 
   if (next === 'done') {
-    goBack()
+    leaveGuard.leaveImmediately(performLeave)
     return
   }
   uni.showToast({ title: '已存入衣橱', icon: 'none' })
@@ -861,14 +1014,45 @@ async function save(next: 'again' | 'done') {
   min-width: 180px;
 }
 
+.photo-confirm-preview {
+  box-sizing: border-box;
+  height: clamp(160px, 60svh, 560px);
+  margin-top: 6px;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  overflow: hidden;
+}
+
+.photo-confirm-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.photo-confirm-error {
+  margin: 12px 0 0;
+  color: var(--ink-2);
+  font-size: var(--fs-body);
+}
+
+.actions.photo-confirm-actions {
+  grid-template-columns: 1fr 1fr;
+  margin-top: 12px;
+}
+
+.photo-confirm-actions .catalog-action {
+  width: 100%;
+}
+
 .shot {
   position: relative;
-  aspect-ratio: 4 / 3;
-  max-height: 40svh;
+  aspect-ratio: 1 / 1;
+  max-height: 44svh;
   margin-top: 6px;
   border: 1px solid var(--line);
   border-radius: 24px;
-  background: var(--canvas);
   box-shadow: var(--shadow-sm);
   overflow: hidden;
 }
@@ -876,6 +1060,15 @@ async function save(next: 'again' | 'done') {
 .shot-pad {
   position: absolute;
   inset: 8%;
+  z-index: 1;
+}
+
+.shot-pad.original {
+  inset: 0;
+}
+
+.shot :deep(.cutout-progress) {
+  z-index: 2;
 }
 
 .preview {
@@ -888,10 +1081,31 @@ async function save(next: 'again' | 'done') {
   filter: drop-shadow(0 6px 12px rgba(24, 24, 27, 0.10)) drop-shadow(0 1px 2px rgba(24, 24, 27, 0.06));
 }
 
+.source-pill {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--ink-2);
+  font: 500 var(--fs-tab)/1 var(--font-display);
+  box-shadow: var(--shadow-xs);
+  pointer-events: none;
+}
+
 .floating-rephoto {
   position: absolute;
+  top: 12px;
   right: 12px;
-  bottom: 12px;
+  z-index: 3;
   min-height: 34px;
   padding: 0 14px;
   border: 1px solid rgba(255, 255, 255, 0.75);
@@ -1051,6 +1265,44 @@ async function save(next: 'again' | 'done') {
   border-color: var(--line);
 }
 
+.ai-brief.manual {
+  padding: 10px 14px;
+}
+
+.ai-brief.error {
+  border-color: transparent;
+  background: var(--accent-soft);
+}
+
+.ai-brief.error .brief-eyebrow,
+.ai-brief.error .brief-text {
+  color: var(--accent);
+}
+
+.manual-recognize-btn {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink);
+  font: 500 var(--fs-action)/1 var(--font-display);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.15s var(--ease-out), opacity 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.manual-recognize-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.manual-recognize-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .brief-adopted {
   color: var(--ink-2);
   font-size: var(--fs-label);
@@ -1205,7 +1457,8 @@ async function save(next: 'again' | 'done') {
   min-height: 48px;
 }
 
-.secondary-save {
+.secondary-save,
+.photo-reselect {
   width: 100%;
   min-height: 48px;
   border: 1px solid var(--line-strong);
@@ -1217,12 +1470,18 @@ async function save(next: 'again' | 'done') {
   transition: transform 0.16s var(--ease-out), background-color 0.16s ease;
 }
 
-.secondary-save:active:not(:disabled) {
+.secondary-save:active:not(:disabled):not(.blocked),
+.photo-reselect:active {
   transform: scale(0.98);
   background: var(--canvas);
 }
 
-.actions button:disabled {
+.primary-save.blocked:active {
+  transform: none;
+}
+
+.actions button:disabled,
+.actions button.blocked {
   opacity: 0.45;
   cursor: default;
 }

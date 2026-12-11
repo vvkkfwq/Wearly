@@ -20,7 +20,7 @@
     <EmptyState
       v-else-if="items.length === 0"
       class="body"
-      text="还没有衣服。&#10;拍一件试试，AI 会自动去背景。"
+      text="还没有衣服。&#10;拍一件或从相册导入，快速整理成单品图。"
       action="录入第一件衣服"
       @action="onAdd"
     />
@@ -129,7 +129,6 @@ import { listItems } from '@/api/items'
 import { listTags } from '@/api/tags'
 import { CATEGORIES, categoryLabel } from '@/domain/categories'
 import { formatEditorialDate } from '@/domain/dateLabel'
-import { pickGarmentPhoto } from '@/domain/pickGarmentPhoto'
 import { matchesAllTags } from '@/domain/tags'
 import { useCutoutPolling } from '@/domain/useCutoutPolling'
 import type { Item, Tag } from '@/domain/types'
@@ -234,12 +233,9 @@ function onSelect(item: Item) {
 }
 
 function onAdd() {
-  pickGarmentPhoto((file) => {
-    uni.navigateTo({
-      url: '/pages/capture/index',
-      success: ({ eventChannel }) => eventChannel.emit('photo', file),
-      fail: () => uni.showToast({ title: '无法打开录入页，请重试', icon: 'none' }),
-    })
+  uni.navigateTo({
+    url: '/pages/capture/index',
+    fail: () => uni.showToast({ title: '无法打开录入页，请重试', icon: 'none' }),
   })
 }
 </script>

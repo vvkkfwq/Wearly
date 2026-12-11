@@ -20,12 +20,18 @@ export interface WardrobeSettings {
   aiEnabled: boolean
   aiProvider: AiProviderName | null
   aiStudioDefault: boolean
+  aiRecognizeDefault: boolean
   cutoutEnabled: boolean
 }
 
-/** 根据服务端设置计算是否实际默认走 AI 棚拍图（未配本地抠图时强制开启） */
+/** 根据服务端设置计算录入时是否自动生成 AI 棚拍图 */
 export function effectiveAiStudioDefault(settings: WardrobeSettings): boolean {
-  return settings.aiEnabled && (!settings.cutoutEnabled || settings.aiStudioDefault)
+  return settings.aiEnabled && settings.aiStudioDefault
+}
+
+/** 根据服务端设置计算录入时是否自动执行 AI 识图建议 */
+export function effectiveAiRecognizeDefault(settings: WardrobeSettings): boolean {
+  return settings.aiEnabled && settings.aiRecognizeDefault
 }
 
 export interface RecognizeResult {

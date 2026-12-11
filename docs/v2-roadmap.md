@@ -37,11 +37,10 @@
 - **Stage 2 明确不做**：全身穿搭照批量拆解、`outfits.source_photo_key`、穿搭 Agent、双图切换器、网页端持久化明文 AI Key、多账号/PostgreSQL/S3 改造。
 - **待实机复验**：PR `#7` 交付时的本机（macOS）`apps/api` 与 `apps/web` 门禁已通过；目标 4 核 4 GB Linux Docker 主机的 `sharp` 镜像构建、火山方舟出网及并发内存表现待上线实机确认。
 
-### Stage 2.1：轨道 B-1.5 — 录入体验与 AI 触发解耦（进行中）
-- **入口统一**：**Wardrobe** 底部居中「`＋`」与空状态录入按钮一律先进入 `/pages/capture/index`，未选图前展示简洁上传引导卡，上传回显 **Original Photo** 后再展开品类、**Tag** 与操作区。
-- **迁移 `005` 与双开关**：`wardrobe_settings` 新增 `ai_recognize_default`（默认开启）；`ai_studio_default` 重定义为「录入自动生成 **Studio Shot**」（无行默认关闭，取消对本地 **Cutout** 的关闭前置限制，老库升级保留已有行原值）；双开关各自独立、互不偷跑。
-- **AI 启用时的录入页行为**：绝不自动触发本地 **Cutout** 且正常流隐藏「改用本地抠图」（仅离线纯轨道 A 与 AI 失败兜底保留）；手动棚拍停在「待生成」态（与「已取消当前生成」区分文案），保存仍须透明 **Studio Shot**；品类采用软引导并动态联动生成按钮文案；自动识图沿用暖灰建议条 + 显式「一键采纳」，手动识图提供「开始识图」入口与失败重试提示；生成期间允许直接「换一张」。
-- **详情页换照解绑**：`PUT /api/items/:id/photo` 在配置 AI Key 时直接按 **Item** 已有品类生成 **Studio Shot**，不受 `ai_studio_default` 影响。
+### Stage 2.1：轨道 B-1.5 — 录入体验与 AI 触发解耦（已落地，待发布）
+- **统一录入流程**：从 **Wardrobe** 进入录入页，先展示 **Original Photo**，棚拍、识图与品类和标签编辑可并行进行。
+- **双开关与图像处理边界**：棚拍与识图可分别设为自动或手动。配置 AI Key 时，本地 **Cutout** 仅作为棚拍失败后的可选兜底。保存需要透明 **Studio Shot** 或 **Cutout** 成图。配置 AI Key 后，详情页换照按 **Item** 已有品类生成 **Studio Shot**。
+- **迁移与交付**：迁移 `005` 的兼容规则及容器升级步骤见 [更新日志](../CHANGELOG.md)，交互边界见 [ADR-0001](adr/0001-dual-track-two-stage-image-pipeline.md)。
 - **明确不做**：后台异步生图队列、Stage 3 全身穿搭照拆解、Stage 4 穿搭 Agent、`items` / `outfits` / `tags` 表结构改动。
 
 ### Stage 3：轨道 B-2 — 全身穿搭照一键拆解（规划纲要）

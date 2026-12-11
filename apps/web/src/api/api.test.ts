@@ -98,18 +98,24 @@ describe('单品 HTTP 客户端', () => {
 describe('设置与 AI HTTP 客户端', () => {
   it('读写设置并解析二进制预览接口的 JSON 错误码', async () => {
     const fetchMock = stubFetch(
-      Response.json({ aiEnabled: true, aiProvider: 'ark', aiStudioDefault: true, cutoutEnabled: true }),
-      Response.json({ aiEnabled: true, aiProvider: 'ark', aiStudioDefault: false, cutoutEnabled: true }),
+      Response.json({ aiEnabled: true, aiProvider: 'ark', aiStudioDefault: false, aiRecognizeDefault: true, cutoutEnabled: true }),
+      Response.json({ aiEnabled: true, aiProvider: 'ark', aiStudioDefault: true, aiRecognizeDefault: true, cutoutEnabled: true }),
+      Response.json({ aiEnabled: true, aiProvider: 'ark', aiStudioDefault: true, aiRecognizeDefault: false, cutoutEnabled: false }),
       Response.json({ error: 'cutout_busy' }, { status: 503 }),
       Response.json({ error: 'ai_busy' }, { status: 503 }),
     )
     await expect(getSettings()).resolves.toEqual({
-      aiEnabled: true, aiProvider: 'ark', aiStudioDefault: true, cutoutEnabled: true,
+      aiEnabled: true, aiProvider: 'ark', aiStudioDefault: false, aiRecognizeDefault: true, cutoutEnabled: true,
     })
-    await expect(updateSettings({ aiStudioDefault: false })).resolves.toMatchObject({ aiStudioDefault: false })
+    await expect(updateSettings({ aiStudioDefault: true })).resolves.toMatchObject({ aiStudioDefault: true, aiRecognizeDefault: true })
+    await expect(updateSettings({ aiRecognizeDefault: false })).resolves.toMatchObject({ aiStudioDefault: true, aiRecognizeDefault: false, cutoutEnabled: false })
     expect(fetchMock.mock.calls[1]).toEqual([
       '/api/settings',
-      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ aiStudioDefault: false }) }),
+      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ aiStudioDefault: true }) }),
+    ])
+    expect(fetchMock.mock.calls[2]).toEqual([
+      '/api/settings',
+      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ aiRecognizeDefault: false }) }),
     ])
 
     const controller = new AbortController()

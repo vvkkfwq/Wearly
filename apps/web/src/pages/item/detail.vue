@@ -198,11 +198,19 @@
       @tag-created="onTagCreated"
       @retry="refreshTags"
     />
+
+    <CatalogPopup
+      v-model:open="confirmLeaveOpen"
+      :title="leavePrompt?.title ?? '确认离开？'"
+      :confirm-label="leavePrompt?.confirmLabel ?? '仍要离开'"
+      :message="leavePrompt?.message"
+      @confirm="confirmLeave"
+    />
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { generateItemStudio } from '@/api/ai'
 import { isAbortError, isUnauthorizedError } from '@/api/http'
@@ -217,6 +225,7 @@ import {
   createInitialDetailWorkState,
   type DetailWorkState,
 } from '@/domain/detailWork'
+import { createBrowserLeaveGuardEnv, createLeaveGuard, getDetailLeavePrompt } from '@/domain/leaveGuard'
 import { resolveTags } from '@/domain/tags'
 import { useCutoutPolling } from '@/domain/useCutoutPolling'
 import CatalogPopup from '@/components/CatalogPopup.vue'
@@ -225,7 +234,7 @@ import CutoutProgress from '@/components/CutoutProgress.vue'
 import GarmentImage from '@/components/GarmentImage.vue'
 import OutfitCard from '@/components/OutfitCard.vue'
 import TagPickerPopup from '@/components/TagPickerPopup.vue'
-import { effectiveAiStudioDefault, type Category, type Item, type Outfit, type Tag, type WardrobeSettings } from '@/domain/types'
+import type { Category, Item, Outfit, Tag, WardrobeSettings } from '@/domain/types'
 
 const id = ref('')
 const item = ref<Item | null>(null)
@@ -233,6 +242,7 @@ const settings = ref<WardrobeSettings>({
   aiEnabled: false,
   aiProvider: null,
   aiStudioDefault: false,
+  aiRecognizeDefault: true,
   cutoutEnabled: true,
 })
 const tags = ref<Tag[]>([])
@@ -254,8 +264,32 @@ const workController = createDetailWorkController({
 const usedIn = ref<Outfit[]>([])
 const itemsById = ref(new Map<string, Item>())
 const popupOpen = ref(false)
+const confirmLeaveOpen = ref(false)
 const panel = ref<'menu' | 'category' | 'regenerateStudio' | 'retryCutout' | 'archive'>('category')
 const archiving = ref(false)
+
+const leavePrompt = computed(() =>
+  getDetailLeavePrompt({
+    mode: workState.value.mode,
+    aiEnabled: settings.value.aiEnabled,
+  }),
+)
+const leaveGuard = createLeaveGuard({
+  env: createBrowserLeaveGuardEnv(() => getCurrentPages().length > 1),
+  onLeaveAttempt: () => {
+    popupOpen.value = false
+    tagPickerOpen.value = false
+    confirmLeaveOpen.value = true
+  },
+})
+watch(
+  leavePrompt,
+  (prompt) => {
+    leaveGuard.sync(Boolean(prompt))
+    if (!prompt) confirmLeaveOpen.value = false
+  },
+  { immediate: true },
+)
 
 const showProgress = computed(() =>
   workState.value.overlayMode !== null || localRetryBusy.value || item.value?.cutoutStatus === 'pending',
@@ -267,7 +301,7 @@ const isBusy = computed(() =>
 
 const progressLabel = computed(() => {
   if (workState.value.overlayMode === 'studio') return '正在生成 AI 棚拍图…'
-  if (workState.value.overlayMode === 'replacePhoto' && effectiveAiStudioDefault(settings.value)) {
+  if (workState.value.overlayMode === 'replacePhoto' && settings.value.aiEnabled) {
     return '正在生成 AI 棚拍图…'
   }
   return '正在本地去背景…'
@@ -346,6 +380,7 @@ onLoad((query) => {
 onShow(load)
 
 onUnload(() => {
+  leaveGuard.dispose()
   workController.dispose()
 })
 
@@ -380,7 +415,7 @@ async function refreshSettings() {
 
 async function load() {
   if (!id.value) {
-    goBack()
+    leaveGuard.leaveImmediately(performLeave)
     return
   }
   void refreshTags()
@@ -392,7 +427,7 @@ async function load() {
       listItems({ includeArchived: true }),
     ])
     if (!found) {
-      goBack()
+      leaveGuard.leaveImmediately(performLeave)
       return
     }
     item.value = found
@@ -401,16 +436,32 @@ async function load() {
   } catch (error) {
     if (isUnauthorizedError(error)) return
     uni.showToast({ title: '单品加载失败，请重试', icon: 'none' })
-    goBack()
+    leaveGuard.leaveImmediately(performLeave)
   }
 }
 
-function goBack() {
+function performLeave() {
   if (getCurrentPages().length > 1) {
     uni.navigateBack()
   } else {
     uni.switchTab({ url: '/pages/wardrobe/index' })
   }
+}
+
+function goBack() {
+  if (leavePrompt.value) {
+    popupOpen.value = false
+    tagPickerOpen.value = false
+    confirmLeaveOpen.value = true
+    return
+  }
+  leaveGuard.leaveImmediately(performLeave)
+}
+
+function confirmLeave() {
+  confirmLeaveOpen.value = false
+  workController.dispose()
+  leaveGuard.leaveImmediately(performLeave)
 }
 
 function styleWithItem() {
@@ -608,7 +659,7 @@ async function archive() {
   try {
     await updateItem(item.value.id, { archived: true })
     popupOpen.value = false
-    goBack()
+    leaveGuard.leaveImmediately(performLeave)
   } catch {
     uni.showToast({ title: '移出失败，请重试', icon: 'none' })
   } finally {

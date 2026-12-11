@@ -560,10 +560,7 @@ export function createApp(
     const current = findItem.get(LOCAL_WARDROBE_ID, id) as ItemRow | undefined
     if (!current) return res.status(404).json({ error: 'item_not_found' })
 
-    const useStudio = settingsStore.shouldUseAiStudio(LOCAL_WARDROBE_ID, {
-      aiEnabled: aiService.enabled,
-      cutoutEnabled: Boolean(cutoutUrl),
-    })
+    const useStudio = aiService.enabled
     const photoChanged = new Error('Photo changed during cutout')
     const abortedError = new Error('Client disconnected before publish')
 
