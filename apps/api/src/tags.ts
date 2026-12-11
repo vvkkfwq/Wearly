@@ -33,6 +33,27 @@ export function validTagIds(ids: unknown): ids is string[] {
 
 export function createTagStore(db: DatabaseSync) {
   const findTag = db.prepare('SELECT 1 FROM tags WHERE wardrobe_id = ? AND id = ?')
+  const findByNorm = db.prepare('SELECT id FROM tags WHERE wardrobe_id = ? AND name_norm = ?')
+  const insertTag = db.prepare(
+    'INSERT INTO tags (id, wardrobe_id, name, name_norm, created_at) VALUES (?, ?, ?, ?, ?)',
+  )
+  const listSummaries = db.prepare(`
+    SELECT
+      t.id,
+      t.name,
+      t.name_norm,
+      (
+        SELECT count(*) FROM item_tags it
+        JOIN items i ON i.wardrobe_id = it.wardrobe_id AND i.id = it.item_id
+        WHERE it.wardrobe_id = t.wardrobe_id AND it.tag_id = t.id AND i.archived = 0
+      ) + (
+        SELECT count(*) FROM outfit_tags ot
+        WHERE ot.wardrobe_id = t.wardrobe_id AND ot.tag_id = t.id
+      ) AS usage_count
+    FROM tags t
+    WHERE t.wardrobe_id = ?
+    ORDER BY usage_count DESC, t.created_at ASC, t.id ASC
+  `)
   const getItemTags = db.prepare(`
     SELECT t.id FROM item_tags it
     JOIN tags t ON t.wardrobe_id = it.wardrobe_id AND t.id = it.tag_id
@@ -57,16 +78,43 @@ export function createTagStore(db: DatabaseSync) {
     getOutfitTagIds(outfitId: string): string[] {
       return getOutfitTags.all(LOCAL_WARDROBE_ID, outfitId).map(({ id }) => id as string)
     },
-    tagsExist(tagIds: string[]): boolean {
-      return tagIds.every((id) => Boolean(findTag.get(LOCAL_WARDROBE_ID, id)))
+    tagsExist(tagIds: string[], wardrobeId = LOCAL_WARDROBE_ID): boolean {
+      return tagIds.every((id) => Boolean(findTag.get(wardrobeId, id)))
     },
-    setItemTags(itemId: string, tagIds: string[]) {
-      clearItemTags.run(LOCAL_WARDROBE_ID, itemId)
-      tagIds.forEach((tagId) => insertItemTag.run(LOCAL_WARDROBE_ID, itemId, tagId))
+    listTagSummaries(wardrobeId: string): Array<{ id: string; name: string; norm: string }> {
+      return listSummaries.all(wardrobeId).map((row) => {
+        const entry = row as { id: string; name: string; name_norm: string }
+        return { id: entry.id, name: entry.name, norm: entry.name_norm }
+      })
     },
-    setOutfitTags(outfitId: string, tagIds: string[]) {
-      clearOutfitTags.run(LOCAL_WARDROBE_ID, outfitId)
-      tagIds.forEach((tagId) => insertOutfitTag.run(LOCAL_WARDROBE_ID, outfitId, tagId))
+    resolveOrCreateTags(
+      wardrobeId: string,
+      parsedNames: ReadonlyArray<{ name: string; norm: string }>,
+    ): string[] {
+      const seen = new Set<string>()
+      const resolvedIds: string[] = []
+      const now = Date.now()
+      for (const parsed of parsedNames) {
+        if (seen.has(parsed.norm)) continue
+        seen.add(parsed.norm)
+        const existing = findByNorm.get(wardrobeId, parsed.norm) as { id: string } | undefined
+        if (existing) {
+          resolvedIds.push(existing.id)
+          continue
+        }
+        const id = randomUUID()
+        insertTag.run(id, wardrobeId, parsed.name, parsed.norm, now)
+        resolvedIds.push(id)
+      }
+      return resolvedIds
+    },
+    setItemTags(itemId: string, tagIds: string[], wardrobeId = LOCAL_WARDROBE_ID) {
+      clearItemTags.run(wardrobeId, itemId)
+      tagIds.forEach((tagId) => insertItemTag.run(wardrobeId, itemId, tagId))
+    },
+    setOutfitTags(outfitId: string, tagIds: string[], wardrobeId = LOCAL_WARDROBE_ID) {
+      clearOutfitTags.run(wardrobeId, outfitId)
+      tagIds.forEach((tagId) => insertOutfitTag.run(wardrobeId, outfitId, tagId))
     },
   }
 }

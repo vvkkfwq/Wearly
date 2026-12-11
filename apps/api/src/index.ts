@@ -1,3 +1,4 @@
+import { parseAiConfig } from './ai/index.ts'
 import { createApp } from './app.ts'
 import { parseAuthConfig } from './auth.ts'
 import { demoDirectory, prepareDataDirectory, prepareProductionDirectory } from './data-paths.ts'
@@ -41,6 +42,7 @@ const authConfig = parseAuthConfig(WEARLY_PASSCODE, WEARLY_PASSCODE_HASH, { prod
 if (production && !authConfig) {
   throw new Error('Production start requires WEARLY_PASSCODE or WEARLY_PASSCODE_HASH')
 }
+const aiConfig = parseAiConfig(process.env)
 
 const { database, photos } = production
   ? prepareProductionDirectory(WEARLY_DATA_DIR)
@@ -48,7 +50,12 @@ const { database, photos } = production
 const db = openDatabase(database, production ? 'production' : 'demo')
 if (production) db.prepare('INSERT OR IGNORE INTO wardrobes (id) VALUES (?)').run(LOCAL_WARDROBE_ID)
 
-const server = createApp(db, photos, publicOrigin, cutoutUrl, authConfig).listen(Number(port), host, () => {
+const app = createApp(db, photos, publicOrigin, cutoutUrl, authConfig, { aiConfig })
+const server = app.listen(Number(port), host, () => {
   console.log(`Wearly API listening on http://${host}:${Number(port)}`)
 })
-process.once('SIGTERM', () => server.close())
+process.once('SIGTERM', () => {
+  app.shutdown()
+  server.closeIdleConnections()
+  server.close()
+})

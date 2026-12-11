@@ -18,7 +18,7 @@
 
 API 开发命令读取 `apps/api/.env.development`，H5 开发服务读取 `apps/web/.env.development`。API 的 `PORT` 默认是 `3000`，H5 的 `WEARLY_DEV_API_TARGET` 默认是 `http://127.0.0.1:3000`。更换 API 端口时同步更新 H5 的代理地址。
 
-录入和换照需要抠图服务。先启动 [抠图服务](../cutout/README.md)，再在 `apps/api/.env.development` 中配置 `WEARLY_CUTOUT_URL=http://127.0.0.1:7000/cutout` 并重启 API。
+录入和换照可走本地抠图服务（轨道 A）或云端 AI 棚拍图（轨道 B）：先启动 [抠图服务](../cutout/README.md) 并在 `apps/api/.env.development` 中配置 `WEARLY_CUTOUT_URL=http://127.0.0.1:7000/cutout`，或在 `apps/api/.env.development` 中配置 `WEARLY_AI_API_KEY` 后重启 API（仅配 AI Key 而不配 `WEARLY_CUTOUT_URL` 也可独立运行轨道 B）。
 
 ## 生产配置
 
@@ -37,7 +37,14 @@ API 开发命令读取 `apps/api/.env.development`，H5 开发服务读取 `apps
 | `WEARLY_PASSCODE_HASH` | 可选，`npm --prefix apps/api run hash-passcode` 生成的 `scrypt:` 哈希，与 `WEARLY_PASSCODE` 互斥，同时设置会拒绝启动。 |
 | `PORT` | API 的本机端口，可选，默认 `3000`。 |
 | `WEARLY_BIND_HOST` | 默认 `127.0.0.1`。容器中的私有生产网络使用 `0.0.0.0`。 |
-| `WEARLY_CUTOUT_URL` | 录入或换照必需，填写抠图服务的完整内部地址，例如 `http://127.0.0.1:7000/cutout`。留空仍可查看已有单品。 |
+| `WEARLY_CUTOUT_URL` | 本地抠图（轨道 A）内部地址，例如 `http://127.0.0.1:7000/cutout`。未配置 `WEARLY_AI_API_KEY` 时为录入/换照必需；仅配置 `WEARLY_AI_API_KEY` 时可留空，此时设置页将锁定默认使用 AI 棚拍图。 |
+| `WEARLY_AI_API_KEY` | 可选，启用轨道 B（AI 棚拍图与自动识图）的唯一必填变量。留空则平滑退化为纯本地抠图。 |
+| `WEARLY_AI_PROVIDER` | 可选，默认 `ark`（火山方舟）。配置 `WEARLY_AI_API_KEY` 后若填不支持的值将拒绝启动。 |
+| `WEARLY_AI_BASE_URL` | 可选，默认 `https://ark.cn-beijing.volces.com/api/v3`，需为不含账号密码与 `#hash` 的 HTTP(S) 地址。 |
+| `WEARLY_AI_IMAGE_MODEL` | 可选，默认 `doubao-seedream-5-5-261028`（原生透明 PNG 棚拍模型）。 |
+| `WEARLY_AI_VISION_MODEL` | 可选，默认 `doubao-seed-2-1-lite-260915`（视觉识图与语义画像模型）。 |
+
+> **取消与计费边界**：在录入页或详情页中途取消 AI 棚拍图/换照请求时，前端会立即结束等待；若在服务端提交前断开，后端会中止上游请求、回滚数据库并清理本次新建文件，并在原生 `sharp` 后处理退出后释放并发名额；若取消恰逢服务端已完成提交，刷新或重查后会以服务端状态为准；一旦推理已到达云端（如火山方舟），该次调用仍可能按上游计费规则计费。
 
 ```sh
 npm --prefix apps/api ci --omit=dev
@@ -61,7 +68,7 @@ npm --prefix apps/api run seed
 npm --prefix apps/api run backup -- apps/api/data/demo apps/api/data/backups/demo-2026-11-18
 ```
 
-使用一个尚不存在的快照目录。命令可在 API 运行时执行。新录入与换照单品会在 `photos/` 中同时保留 1024 px `.jpg` 原图与 640 px `.webp` 抠图（演示和历史单品继续兼容 `.webp`）。备份先用 SQLite `VACUUM INTO` 取得一致的数据库视图，再复制该视图引用的全部原图与抠图，并记录文件校验和。换照片使用新文件键，旧文件保留供尚在进行的快照读取。快照只包含数据库仍引用的照片。 [SQLite VACUUM INTO](https://www.sqlite.org/lang_vacuum.html#vacuuminto)
+使用一个尚不存在的快照目录。命令可在 API 运行时执行。新录入与换照单品会在 `photos/` 中同时保留 1024 px `.jpg` 原图与透明 `.webp` 成图（本地抠图最长边 640 px，AI 棚拍图最长边 1280 px；演示和历史单品继续兼容 `.webp`）。备份先用 SQLite `VACUUM INTO` 取得一致的数据库视图（含 `wardrobe_settings`、`image_source` 与 `ai_profile`），再复制该视图引用的全部原图与成图，并记录文件校验和。换照片或生成棚拍图使用新文件键，旧文件保留供尚在进行的快照读取。快照只包含数据库仍引用的照片。 [SQLite VACUUM INTO](https://www.sqlite.org/lang_vacuum.html#vacuuminto)
 
 ## 恢复路径 A：重建初始演示
 

@@ -1,6 +1,6 @@
 import type { Category, Item } from '@/domain/types'
 import { normalizeImage } from '@/domain/normalizeImage'
-import { jsonBody, readJson, requireOk } from './http'
+import { ensureOk, jsonBody, readJson } from './http'
 
 export interface ListItemsOptions {
   category?: Category
@@ -29,14 +29,24 @@ export async function previewItemCutout(jpeg: Blob, signal: AbortSignal): Promis
   const form = new FormData()
   form.set('photo', jpeg, 'garment.jpg')
   const response = await fetch('/api/cutout-preview', { method: 'POST', body: form, signal })
-  requireOk(response)
+  await ensureOk(response)
   return response.blob()
 }
 
-export async function createItem(input: { jpeg: Blob; category: Category; tagIds?: string[] }): Promise<Item> {
+export interface CreateItemInput {
+  jpeg: Blob
+  category: Category
+  tagIds?: string[]
+  studioPreviewToken?: string
+  newTagNames?: string[]
+}
+
+export async function createItem(input: CreateItemInput): Promise<Item> {
   const form = new FormData()
   form.set('category', input.category)
   if (input.tagIds?.length) form.set('tagIds', JSON.stringify(input.tagIds))
+  if (input.studioPreviewToken) form.set('studioPreviewToken', input.studioPreviewToken)
+  if (input.newTagNames?.length) form.set('newTagNames', JSON.stringify(input.newTagNames))
   form.set('photo', input.jpeg, 'garment.jpg')
   return readJson<Item>(await fetch('/api/items', { method: 'POST', body: form }))
 }
@@ -47,10 +57,14 @@ export async function updateItem(id: string, patch: ItemPatch): Promise<Item> {
   return readJson<Item>(await fetch(itemPath(id), jsonBody('PATCH', patch)))
 }
 
-export async function replaceItemPhoto(id: string, blob: Blob): Promise<Item> {
+export async function replaceItemPhoto(id: string, blob: Blob, signal?: AbortSignal): Promise<Item> {
+  const jpeg = await normalizeImage(blob)
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError')
+  }
   const form = new FormData()
-  form.set('photo', await normalizeImage(blob), 'garment.jpg')
-  return readJson<Item>(await fetch(`${itemPath(id)}/photo`, { method: 'PUT', body: form }))
+  form.set('photo', jpeg, 'garment.jpg')
+  return readJson<Item>(await fetch(`${itemPath(id)}/photo`, { method: 'PUT', body: form, signal }))
 }
 
 export async function retryItemCutout(id: string): Promise<Item> {

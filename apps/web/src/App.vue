@@ -102,26 +102,31 @@ page {
 
 .catalog-header {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
   padding: calc(18px + env(safe-area-inset-top, 0px)) 0 14px;
 }
 
-.catalog-wordmark {
-  display: block;
-  margin-bottom: 4px;
-  color: var(--ink-3);
-  font: 500 13px/1.2 var(--font-serif);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+.catalog-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
 }
 
 .catalog-heading {
   margin: 0;
   color: var(--ink);
-  font: 600 30px/1.15 var(--font-display);
-  letter-spacing: -0.03em;
+  font: 500 30px/1.1 var(--font-serif);
+  letter-spacing: 0.02em;
+}
+
+.catalog-sub {
+  color: var(--ink-3);
+  font: 500 var(--fs-label)/1.3 var(--font-display);
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
 }
 
 .catalog-action,
@@ -155,6 +160,33 @@ page {
   min-height: 38px;
   padding: 0 15px;
   font-size: 13px;
+}
+
+.settings-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-out), background-color 0.16s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.settings-icon-btn:active {
+  transform: scale(0.93);
+  background: var(--canvas);
+}
+
+.settings-icon {
+  width: 19px;
+  height: 19px;
 }
 
 .action-icon {
