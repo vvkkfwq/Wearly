@@ -58,7 +58,7 @@ scp -r "$deploy_host:/srv/wearly/backups/$snapshot" "$HOME/wearly-backups/"
 
 > **从旧版（Caddy `basic_auth` / `deploy/users.caddy`）升级必做**：无论走下面的 Git 拉取还是归档部署，**在切换或重启容器前**，都必须先在 `.env` 中补充 `WEARLY_PASSCODE=<你的口令>`（或使用单引号包裹的 `WEARLY_PASSCODE_HASH='scrypt:...'`），否则新版 `api` 容器会因缺少口令配置启动失败。升级验收通过后，旧的 `deploy/users.caddy` 不再被挂载，可按需删除。
 
-若服务器有 Git 工作区，先确认 `~/wearly/.env` 已配置 `WEARLY_PASSCODE`（或 `WEARLY_PASSCODE_HASH`），再用 `git rev-parse HEAD` 记下当前提交，再执行 `git pull --ff-only && sudo docker compose up -d --build --force-recreate --wait`。`--force-recreate` 会重新挂载随仓库更新的 Caddy 配置。若服务器上是通过 `git archive` 上传的代码，按下面步骤分阶段更新。
+若服务器有 Git 工作区，先确认 `~/wearly/.env` 已配置 `WEARLY_PASSCODE`（或 `WEARLY_PASSCODE_HASH`），再用 `git rev-parse HEAD` 记下当前提交，再执行 `git pull --ff-only && sudo docker compose build web api && sudo docker compose up -d --no-build --force-recreate --wait web api`（仅重建并重启 `web` 与 `api`；如果本次改动涉及 `cutout` 的运行代码、镜像或依赖，请将 `cutout` 一并加入两条命令的服务列表）。`--force-recreate` 会重新挂载随仓库更新的 Caddy 配置。若服务器上是通过 `git archive` 上传的代码，按下面步骤分阶段更新。
 
 先在 **本机的 Wearly 仓库** 确认要部署的提交。`git archive HEAD` 只打包当前已提交的内容。将归档解包到全新的 `~/wearly.next`，可避免沿用已经删除的源码文件。`tar -xpf` 保留归档中的文件权限，供容器运行用户读取。
 
@@ -83,7 +83,7 @@ cd "$HOME/wearly" &&
   sudo docker compose build web api
 ```
 
-确认备份、镜像标签和构建都成功后再切换。旧代码目录会保留在 `wearly.previous.*`。容器重建时访问可能短暂中断。`--force-recreate` 同时刷新 Caddy 的配置文件挂载，`--no-build` 使用已经确认构建成功的镜像。
+确认备份、镜像标签和构建都成功后再切换。旧代码目录会保留在 `wearly.previous.*`。容器重建时访问可能短暂中断。`--force-recreate` 同时刷新 Caddy 的配置文件挂载，`--no-build` 使用已经确认构建成功的镜像，下面默认仅重建 `web api`（若上一步一并构建了 `cutout`，则同样将其追加到 `up` 的服务列表中）。
 
 ```sh
 previous="$HOME/wearly.previous.$(date -u +%Y%m%dT%H%M%SZ)"
@@ -91,7 +91,7 @@ cd "$HOME" && test ! -e "$previous" &&
   mv -T "$HOME/wearly" "$previous" &&
   mv -T "$HOME/wearly.next" "$HOME/wearly" &&
   cd "$HOME/wearly" &&
-  sudo docker compose up -d --no-build --force-recreate --wait &&
+  sudo docker compose up -d --no-build --force-recreate --wait web api &&
   sudo docker compose ps
 ```
 

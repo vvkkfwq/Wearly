@@ -211,6 +211,15 @@ export function createDetailWorkController(options: DetailWorkControllerOptions)
       emit({ studioError: false, cancelNotice: '' })
     },
 
+    /**
+     * 当外部媒体操作（如本地重新去背景）启动时调用，推进媒体代次并清掉旧提示，
+     * 确保先前取消操作触发的迟到 GET 重查结果不会把刚写入的 pending 覆盖回旧态。
+     */
+    beginExternalMediaWork() {
+      runSeq += 1
+      emit({ studioError: false, cancelNotice: '' })
+    },
+
     dispose() {
       disposed = true
       runSeq += 1

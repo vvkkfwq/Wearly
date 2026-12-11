@@ -569,7 +569,7 @@ async function retryCutout() {
   if (!item.value || isBusy.value) return
   const startedAt = performance.now()
   localRetryBusy.value = true
-  workController.clearNotice()
+  workController.beginExternalMediaWork()
   const before = item.value
   try {
     const fresh = await retryItemCutout(before.id)

@@ -141,8 +141,23 @@ test('postprocessStudioPng 拒绝无 Alpha、全透明或超体积输出并返�
     (error: unknown) => error instanceof AiError && error.code === 'ai_failed',
   )
 
-  // 非 PNG 的 4 通道透明 WebP 必须被拒（协议严格限定透明 PNG）
-  const rgbaWebp = await sharp(validPng).webp({ lossless: true }).toBuffer()
+  // 非 PNG 的真 4 通道透明 WebP（含半透明像素避免 sharp 裁掉 Alpha）必须被拒（协议严格限定透明 PNG）
+  const translucentPng = await makeRgbaPng(64, 64, (data, width) => {
+    for (let y = 16; y < 48; y++) {
+      for (let x = 16; x < 48; x++) {
+        const idx = (y * width + x) * 4
+        data[idx] = 200
+        data[idx + 1] = 180
+        data[idx + 2] = 160
+        data[idx + 3] = 128
+      }
+    }
+  })
+  const rgbaWebp = await sharp(translucentPng).webp({ lossless: true }).toBuffer()
+  const webpMeta = await sharp(rgbaWebp).metadata()
+  assert.equal(webpMeta.format, 'webp')
+  assert.equal(webpMeta.channels, 4)
+  assert.equal(webpMeta.hasAlpha, true)
   await assert.rejects(
     () => postprocessStudioPng(rgbaWebp),
     (error: unknown) => error instanceof AiError && error.code === 'ai_failed',
@@ -152,7 +167,7 @@ test('postprocessStudioPng 拒绝无 Alpha、全透明或超体积输出并返�
   const aborted = new AbortController()
   aborted.abort()
   await assert.rejects(
-    () => postprocessStudioPng(validPng, { signal: aborted.signal }),
+    () => postprocessStudioPng(translucentPng, { signal: aborted.signal }),
     (error: unknown) => error instanceof Error && error.name === 'AbortError',
   )
 })
@@ -303,15 +318,37 @@ async function startFakeArk() {
     setAutoVision(enabled: boolean) {
       autoVision = enabled
     },
-    nextStudio(): Promise<FakeArkCall> {
+    nextStudio(timeoutMs = 5_000): Promise<FakeArkCall> {
       const existing = studioQueue.shift()
       if (existing) return Promise.resolve(existing)
-      return new Promise((resolve) => studioWaiters.push(resolve))
+      return new Promise((resolve, reject) => {
+        const onCall = (call: FakeArkCall) => {
+          clearTimeout(timer)
+          resolve(call)
+        }
+        const timer = setTimeout(() => {
+          const idx = studioWaiters.indexOf(onCall)
+          if (idx >= 0) studioWaiters.splice(idx, 1)
+          reject(new Error(`Timed out waiting for FakeArk studio request (${timeoutMs}ms)`))
+        }, timeoutMs)
+        studioWaiters.push(onCall)
+      })
     },
-    nextVision(): Promise<FakeArkCall> {
+    nextVision(timeoutMs = 5_000): Promise<FakeArkCall> {
       const existing = visionQueue.shift()
       if (existing) return Promise.resolve(existing)
-      return new Promise((resolve) => visionWaiters.push(resolve))
+      return new Promise((resolve, reject) => {
+        const onCall = (call: FakeArkCall) => {
+          clearTimeout(timer)
+          resolve(call)
+        }
+        const timer = setTimeout(() => {
+          const idx = visionWaiters.indexOf(onCall)
+          if (idx >= 0) visionWaiters.splice(idx, 1)
+          reject(new Error(`Timed out waiting for FakeArk vision request (${timeoutMs}ms)`))
+        }, timeoutMs)
+        visionWaiters.push(onCall)
+      })
     },
     pendingStudioCount() {
       return studioQueue.length
@@ -371,10 +408,21 @@ async function startFakeCutout() {
   assert.ok(address && typeof address === 'object')
   return {
     url: new URL(`http://127.0.0.1:${address.port}/cutout`),
-    next(): Promise<FakeCutoutCall> {
+    next(timeoutMs = 5_000): Promise<FakeCutoutCall> {
       const existing = queue.shift()
       if (existing) return Promise.resolve(existing)
-      return new Promise((resolve) => waiters.push(resolve))
+      return new Promise((resolve, reject) => {
+        const onCall = (call: FakeCutoutCall) => {
+          clearTimeout(timer)
+          resolve(call)
+        }
+        const timer = setTimeout(() => {
+          const idx = waiters.indexOf(onCall)
+          if (idx >= 0) waiters.splice(idx, 1)
+          reject(new Error(`Timed out waiting for FakeCutout request (${timeoutMs}ms)`))
+        }, timeoutMs)
+        waiters.push(onCall)
+      })
     },
     succeed(call: FakeCutoutCall, payload = sampleCutoutWebp) {
       call.res.writeHead(200, { 'Content-Type': 'image/webp' }).end(payload)
@@ -389,35 +437,58 @@ async function startFakeCutout() {
   }
 }
 
-async function waitForDirMatch(dir: string, expectedSorted: string[]): Promise<void> {
+async function waitForDirMatch(
+  dir: string,
+  expectedSorted: string[],
+  timeoutMs = 5_000,
+): Promise<void> {
   const matches = async () => {
     const actual = (await readdir(dir)).sort()
     return actual.length === expectedSorted.length && actual.every((name, idx) => name === expectedSorted[idx])
   }
   if (await matches()) return
   await new Promise<void>((resolve, reject) => {
+    let settled = false
+    const finish = (err?: unknown) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      watcher.close()
+      if (err) reject(err)
+      else resolve()
+    }
+    const timer = setTimeout(() => {
+      void readdir(dir).then(
+        (actual) => finish(new Error(`Timed out waiting for directory match (${timeoutMs}ms): expected=${JSON.stringify(expectedSorted)} actual=${JSON.stringify(actual.sort())}`)),
+        () => finish(new Error(`Timed out waiting for directory match (${timeoutMs}ms)`)),
+      )
+    }, timeoutMs)
     const watcher = watch(dir, () => {
       void matches().then((ok) => {
-        if (ok) {
-          watcher.close()
-          resolve()
-        }
-      }, (error) => {
-        watcher.close()
-        reject(error)
-      })
+        if (ok) finish()
+      }, finish)
     })
-    watcher.on('error', (error) => {
-      watcher.close()
-      reject(error)
-    })
+    watcher.on('error', finish)
     void matches().then((ok) => {
-      if (ok) {
-        watcher.close()
-        resolve()
-      }
-    }, reject)
+      if (ok) finish()
+    }, finish)
   })
+}
+
+async function waitUntil<T>(
+  check: () => Promise<T | undefined>,
+  description: string,
+  timeoutMs = 5_000,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = await check()
+    if (value !== undefined) return value
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for ${description} (${timeoutMs}ms)`)
+    }
+    await new Promise((r) => setImmediate(r))
+  }
 }
 
 async function createTestHarness(options: {
@@ -979,26 +1050,19 @@ test('详情页生成棚拍图失败保旧图、并发换照 409 清理孤儿、
     const retryFail = await fetch(`${h.base}/api/items/${item.id}/cutout`, { method: 'POST' })
     assert.equal(retryFail.status, 202)
     cutout.fail(await cutout.next(), 503)
-    // 通过再次排队一个哨兵或轮询状态确认处理完毕
-    const retryFailDone = await (async () => {
-      for (;;) {
-        const cur = await (await fetch(`${h.base}/api/items/${item.id}`)).json() as { cutoutStatus: string; imageSource: string }
-        if (cur.cutoutStatus === 'failed') return cur
-        await new Promise((r) => setImmediate(r))
-      }
-    })()
+    const retryFailDone = await waitUntil(async () => {
+      const cur = await (await fetch(`${h.base}/api/items/${item.id}`)).json() as { cutoutStatus: string; imageSource: string }
+      return cur.cutoutStatus === 'failed' ? cur : undefined
+    }, 'item cutout retry failed')
     assert.equal(retryFailDone.imageSource, 'studio')
 
     const retryOk = await fetch(`${h.base}/api/items/${item.id}/cutout`, { method: 'POST' })
     assert.equal(retryOk.status, 202)
     cutout.succeed(await cutout.next())
-    const retryOkDone = await (async () => {
-      for (;;) {
-        const cur = await (await fetch(`${h.base}/api/items/${item.id}`)).json() as { cutoutStatus: string; imageSource: string }
-        if (cur.cutoutStatus === 'done') return cur
-        await new Promise((r) => setImmediate(r))
-      }
-    })()
+    const retryOkDone = await waitUntil(async () => {
+      const cur = await (await fetch(`${h.base}/api/items/${item.id}`)).json() as { cutoutStatus: string; imageSource: string }
+      return cur.cutoutStatus === 'done' ? cur : undefined
+    }, 'item cutout retry done')
     assert.equal(retryOkDone.imageSource, 'cutout')
 
     // 5. 并发 409 photo_changed：详情页棚拍进行中，完成换照（走默认棚拍且清空 ai_profile）；随后旧棚拍完成 -> 409 并清理孤儿 .webp
@@ -1230,6 +1294,7 @@ test('POST /api/items 写盘断连回滚单品/标签/文件并释放令牌，�
   ark.setAutoStudio(true)
   ark.setAutoVision(true)
   let pauseNextSync: { hit: Deferred; release: Deferred } | null = null
+  const activeSyncGates: Array<{ release: Deferred }> = []
   const h = await createTestHarness({
     cutoutUrl: cutout.url,
     appOptions: {
@@ -1240,6 +1305,7 @@ test('POST /api/items 写盘断连回滚单品/标签/文件并释放令牌，�
           if (pauseNextSync) {
             const gate = pauseNextSync
             pauseNextSync = null
+            activeSyncGates.push(gate)
             gate.hit.resolve()
             await gate.release.promise
           }
@@ -1349,6 +1415,8 @@ test('POST /api/items 写盘断连回滚单品/标签/文件并释放令牌，�
     assert.equal(afterItem.cutoutUri, beforeItem.cutoutUri)
     assert.deepEqual((await readdir(h.photos)).sort(), filesAfterFirst)
   } finally {
+    pauseNextSync?.release.resolve()
+    for (const gate of activeSyncGates) gate.release.resolve()
     await h.close()
     await ark.close()
     await cutout.close()
@@ -1391,17 +1459,14 @@ test('旧本地去背景任务无论失败还是成功，均不会覆盖或终�
     assert.equal(midA.cutoutStatus, 'pending')
 
     cutout.succeed(callB, freshWebp)
-    const doneA = await (async () => {
-      for (;;) {
-        const cur = await (await fetch(`${h.base}/api/items/${itemA.id}`)).json() as {
-          cutoutStatus: string
-          imageSource: string
-          cutoutUri: string
-        }
-        if (cur.cutoutStatus === 'done') return cur
-        await new Promise((r) => setImmediate(r))
+    const doneA = await waitUntil(async () => {
+      const cur = await (await fetch(`${h.base}/api/items/${itemA.id}`)).json() as {
+        cutoutStatus: string
+        imageSource: string
+        cutoutUri: string
       }
-    })()
+      return cur.cutoutStatus === 'done' ? cur : undefined
+    }, 'itemA cutout retry done')
     assert.equal(doneA.imageSource, 'cutout')
     const bytesA = Buffer.from(await (await fetch(`${h.base}${doneA.cutoutUri}`)).arrayBuffer())
     assert.deepEqual(bytesA, freshWebp)
@@ -1426,17 +1491,14 @@ test('旧本地去背景任务无论失败还是成功，均不会覆盖或终�
     assert.equal(midB.cutoutStatus, 'pending')
 
     cutout.succeed(freshCall, freshWebp)
-    const doneB = await (async () => {
-      for (;;) {
-        const cur = await (await fetch(`${h.base}/api/items/${itemB.id}`)).json() as {
-          cutoutStatus: string
-          imageSource: string
-          cutoutUri: string
-        }
-        if (cur.cutoutStatus === 'done') return cur
-        await new Promise((r) => setImmediate(r))
+    const doneB = await waitUntil(async () => {
+      const cur = await (await fetch(`${h.base}/api/items/${itemB.id}`)).json() as {
+        cutoutStatus: string
+        imageSource: string
+        cutoutUri: string
       }
-    })()
+      return cur.cutoutStatus === 'done' ? cur : undefined
+    }, 'itemB cutout retry done')
     assert.equal(doneB.imageSource, 'cutout')
     const bytesB = Buffer.from(await (await fetch(`${h.base}${doneB.cutoutUri}`)).arrayBuffer())
     assert.deepEqual(bytesB, freshWebp)
@@ -1452,19 +1514,25 @@ test('旧本地去背景任务无论失败还是成功，均不会覆盖或终�
 test('服务 shutdown 后拦截暂停上传和暂停读图的迟到 AI 请求（503 + Connection: close 且零上游调用）', async () => {
   const ark = await startFakeArk()
   const cutout = await startFakeCutout()
-  let pauseRead: { hit: Deferred; release: Deferred } | null = null
+  let pauseRead: { hit: Deferred; release: Deferred; finished: Deferred } | null = null
+  const activeReadGates: Array<{ release: Deferred }> = []
   const h = await createTestHarness({
     cutoutUrl: cutout.url,
     appOptions: {
       aiConfig: ark.config(),
       async readOriginalPhoto(path) {
-        if (pauseRead) {
-          const gate = pauseRead
+        const gate = pauseRead
+        if (gate) {
           pauseRead = null
+          activeReadGates.push(gate)
           gate.hit.resolve()
           await gate.release.promise
         }
-        return readFile(path)
+        try {
+          return await readFile(path)
+        } finally {
+          gate?.finished.resolve()
+        }
       },
     },
   })
@@ -1474,8 +1542,8 @@ test('服务 shutdown 后拦截暂停上传和暂停读图的迟到 AI 请求（
     cutout.succeed(await cutout.next())
     const item = await (await createReq).json() as { id: string }
 
-    // 1. 详情页读图期间客户端断连 -> 绝不调用 Ark
-    const disconnectReadGate = { hit: deferred(), release: deferred() }
+    // 1. 详情页读图期间客户端断连 -> 等读图完成后确认路由立即退出且绝不调用 Ark
+    const disconnectReadGate = { hit: deferred(), release: deferred(), finished: deferred() }
     pauseRead = disconnectReadGate
     const rawStudio = httpRequest(new URL(`/api/items/${item.id}/studio`, h.base), { method: 'POST' })
     const rawStudioClosed = deferred()
@@ -1487,8 +1555,9 @@ test('服务 shutdown 后拦截暂停上传和暂停读图的迟到 AI 请求（
     rawStudio.destroy()
     await Promise.all([rawStudioClosed.promise, serverClosed])
     disconnectReadGate.release.resolve()
-    // 触发一个普通 GET 确保事件循环走完，再核实零 Ark 调用
-    assert.equal((await fetch(`${h.base}/health`)).status, 200)
+    await disconnectReadGate.finished.promise
+    // 让 readOriginalPhoto 之后的同步续体执行完毕
+    await new Promise((r) => setImmediate(r))
     assert.equal(ark.studioCallCount(), 0)
 
     // 2. 同时暂停两个请求：A 停在 multipart 上传半途，B 停在详情页 readOriginalPhoto
@@ -1526,7 +1595,7 @@ test('服务 shutdown 后拦截暂停上传和暂停读图的迟到 AI 请求（
     pausedUpload.write(partHead)
     await uploadSeen.promise
 
-    const shutdownReadGate = { hit: deferred(), release: deferred() }
+    const shutdownReadGate = { hit: deferred(), release: deferred(), finished: deferred() }
     pauseRead = shutdownReadGate
     const pausedReadPromise = fetch(`${h.base}/api/items/${item.id}/studio`, { method: 'POST' })
     await shutdownReadGate.hit.promise
@@ -1547,6 +1616,8 @@ test('服务 shutdown 后拦截暂停上传和暂停读图的迟到 AI 请求（
     assert.deepEqual(await readRes.json(), { error: 'ai_unavailable' })
     assert.equal(ark.studioCallCount(), 0)
   } finally {
+    pauseRead?.release.resolve()
+    for (const gate of activeReadGates) gate.release.resolve()
     await h.close()
     await ark.close()
     await cutout.close()
