@@ -13,6 +13,13 @@ export const MAX_STUDIO_WEBP_BYTES = 2 * 1024 * 1024
 
 export interface PostprocessOptions {
   maxBytes?: number
+  signal?: AbortSignal
+}
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError')
+  }
 }
 
 export async function postprocessStudioPng(
@@ -20,6 +27,9 @@ export async function postprocessStudioPng(
   options: PostprocessOptions = {},
 ): Promise<Buffer> {
   const maxBytes = options.maxBytes ?? MAX_STUDIO_WEBP_BYTES
+  const signal = options.signal
+  throwIfAborted(signal)
+
   let width: number
   let height: number
   let alpha: Buffer
@@ -27,19 +37,29 @@ export async function postprocessStudioPng(
   try {
     const decoded = sharp(png, { limitInputPixels: MAX_INPUT_PIXELS, failOn: 'error' })
     const metadata = await decoded.metadata()
-    if (metadata.channels !== 4 || !metadata.width || !metadata.height) {
-      throw new AiError('ai_failed', 502, 'Studio PNG is missing alpha channel')
+    throwIfAborted(signal)
+    if (
+      metadata.format !== 'png' ||
+      !metadata.hasAlpha ||
+      metadata.channels !== 4 ||
+      !metadata.width ||
+      !metadata.height
+    ) {
+      throw new AiError('ai_failed', 502, 'Studio image must be an RGBA PNG')
     }
     const extracted = await decoded
       .clone()
       .extractChannel(3)
       .raw()
       .toBuffer({ resolveWithObject: true })
+    throwIfAborted(signal)
     width = extracted.info.width
     height = extracted.info.height
     alpha = extracted.data
   } catch (error) {
-    if (error instanceof AiError) throw error
+    if (error instanceof AiError || (error instanceof DOMException && error.name === 'AbortError')) {
+      throw error
+    }
     throw new AiError('ai_failed', 502, 'Failed to decode Studio PNG')
   }
 
@@ -59,6 +79,7 @@ export async function postprocessStudioPng(
       }
     }
   }
+  throwIfAborted(signal)
 
   if (maxX < minX || maxY < minY) {
     throw new AiError('ai_failed', 502, 'Studio PNG is fully transparent')
@@ -85,6 +106,7 @@ export async function postprocessStudioPng(
 
     if (Math.max(paddedW, paddedH) > MAX_STUDIO_SIDE) {
       const { data, info } = await padded.raw().toBuffer({ resolveWithObject: true })
+      throwIfAborted(signal)
       webp = await sharp(data, {
         raw: { width: info.width, height: info.height, channels: info.channels },
       })
@@ -101,7 +123,9 @@ export async function postprocessStudioPng(
         .webp({ quality: 95, alphaQuality: 100 })
         .toBuffer()
     }
-  } catch {
+    throwIfAborted(signal)
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
     throw new AiError('ai_failed', 502, 'Failed to encode Studio WebP')
   }
 

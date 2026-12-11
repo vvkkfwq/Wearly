@@ -134,14 +134,14 @@ export function sanitizeRecognizePayload(
       if (!normalized) continue
       const existingId = byNorm.get(normalized.norm)
       if (existingId) {
-        // 候选新标签命中衣橱已有标签时，提升至 matchedTagIds 而不是重复建议新建。
+        // 候选新标签命中衣橱已有标签时，始终提升至 matchedTagIds（即使新词已满 3 个）。
         addMatched(existingId)
         continue
       }
+      if (suggestedNewTags.length >= MAX_SUGGESTED_NEW_TAGS) continue
       if (suggestedNorms.has(normalized.norm)) continue
       suggestedNorms.add(normalized.norm)
       suggestedNewTags.push(normalized.name)
-      if (suggestedNewTags.length >= MAX_SUGGESTED_NEW_TAGS) break
     }
   }
 
@@ -240,7 +240,7 @@ export function createArkProvider(config: AiConfig): AiProvider {
       if (png.length === 0) {
         throw new AiError('ai_failed', 502, 'Empty Studio Shot PNG payload')
       }
-      return postprocessStudioPng(png)
+      return postprocessStudioPng(png, { signal })
     },
 
     async recognizeGarment({ jpeg, existingTags, signal }: RecognizeGarmentInput): Promise<RecognizeGarmentResult> {

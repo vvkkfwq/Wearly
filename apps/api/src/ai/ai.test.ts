@@ -6,9 +6,11 @@ import { createServer, request as httpRequest, type IncomingMessage, type Server
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { Worker } from 'node:worker_threads'
 import sharp from 'sharp'
 import { createApp, type AppRuntimeOptions } from '../app.ts'
 import { DB_FILENAME, LOCAL_WARDROBE_ID, openDatabase } from '../db.ts'
+import { restore } from '../snapshots.ts'
 import { AiError, parseAiConfig, type AiConfig } from './config.ts'
 import { postprocessStudioPng } from './postprocess.ts'
 
@@ -138,6 +140,21 @@ test('postprocessStudioPng 拒绝无 Alpha、全透明或超体积输出并返�
     () => postprocessStudioPng(validPng, { maxBytes: 100 }),
     (error: unknown) => error instanceof AiError && error.code === 'ai_failed',
   )
+
+  // 非 PNG 的 4 通道透明 WebP 必须被拒（协议严格限定透明 PNG）
+  const rgbaWebp = await sharp(validPng).webp({ lossless: true }).toBuffer()
+  await assert.rejects(
+    () => postprocessStudioPng(rgbaWebp),
+    (error: unknown) => error instanceof AiError && error.code === 'ai_failed',
+  )
+
+  // 已中止的 AbortSignal 立即中断后处理
+  const aborted = new AbortController()
+  aborted.abort()
+  await assert.rejects(
+    () => postprocessStudioPng(validPng, { signal: aborted.signal }),
+    (error: unknown) => error instanceof Error && error.name === 'AbortError',
+  )
 })
 
 const sampleJpeg = await readFile(new URL('../../test/photo.jpg', import.meta.url))
@@ -199,6 +216,8 @@ async function startFakeArk() {
   const visionWaiters: Array<(call: FakeArkCall) => void> = []
   let autoStudio = false
   let autoVision = false
+  let studioCalls = 0
+  let visionCalls = 0
 
   const server = createServer((req, res) => {
     const chunks: Buffer[] = []
@@ -218,6 +237,7 @@ async function startFakeArk() {
         aborted: abortedDeferred.promise,
       }
       if (call.path.endsWith('/images/generations')) {
+        studioCalls += 1
         if (autoStudio) {
           res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
             data: [{ b64_json: sampleStudioPngB64 }],
@@ -230,6 +250,7 @@ async function startFakeArk() {
         return
       }
       if (call.path.endsWith('/chat/completions')) {
+        visionCalls += 1
         if (autoVision) {
           res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
             choices: [{
@@ -294,6 +315,12 @@ async function startFakeArk() {
     },
     pendingStudioCount() {
       return studioQueue.length
+    },
+    studioCallCount() {
+      return studioCalls
+    },
+    visionCallCount() {
+      return visionCalls
     },
     respondStudio(call: FakeArkCall, b64 = sampleStudioPngB64) {
       call.res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
@@ -1192,6 +1219,605 @@ test('客户端断连立即取消并释放并发槽、区分 504 ai_timeout，�
     assert.deepEqual(await shutdownRes.json(), { error: 'ai_unavailable' })
   } finally {
     await h2.close()
+    await ark.close()
+    await cutout.close()
+  }
+})
+
+test('POST /api/items 写盘断连回滚单品/标签/文件并释放令牌，本地分支与换照 fsync 断连也零残留', async () => {
+  const ark = await startFakeArk()
+  const cutout = await startFakeCutout()
+  ark.setAutoStudio(true)
+  ark.setAutoVision(true)
+  let pauseNextSync: { hit: Deferred; release: Deferred } | null = null
+  const h = await createTestHarness({
+    cutoutUrl: cutout.url,
+    appOptions: {
+      aiConfig: ark.config(),
+      photoOptions: {
+        async syncFile(handle) {
+          await handle.sync()
+          if (pauseNextSync) {
+            const gate = pauseNextSync
+            pauseNextSync = null
+            gate.hit.resolve()
+            await gate.release.promise
+          }
+        },
+      },
+    },
+  })
+  try {
+    // 1. 棚拍令牌 + newTagNames 在首次 fsync 期间断连 -> 零单品、零新标签、零残留文件、令牌解锁可重试
+    const jpeg1 = variantJpeg(31)
+    const previewRes = await fetch(`${h.base}/api/ai/studio-preview`, {
+      method: 'POST',
+      body: photoForm({}, jpeg1),
+    })
+    assert.equal(previewRes.status, 200)
+    const token = previewRes.headers.get('x-wearly-studio-token')!
+    assert.ok(token)
+
+    const recRes = await fetch(`${h.base}/api/ai/recognize`, {
+      method: 'POST',
+      body: photoForm({}, jpeg1),
+    })
+    assert.equal(recRes.status, 200)
+
+    const saveGate = { hit: deferred(), release: deferred() }
+    pauseNextSync = saveGate
+    const rawSave = sendRawMultipart(h.base, '/api/items', 'POST', jpeg1, {
+      category: 'outer',
+      studioPreviewToken: token,
+      newTagNames: JSON.stringify(['断连未建标签']),
+    })
+    const serverClosed = h.waitServerClose()
+    await saveGate.hit.promise
+    rawSave.req.destroy()
+    await Promise.all([rawSave.closed, serverClosed])
+    const cleaned = waitForDirMatch(h.photos, [])
+    saveGate.release.resolve()
+    await cleaned
+
+    assert.equal((h.db.prepare('SELECT count(*) AS c FROM items').get() as { c: number }).c, 0)
+    assert.equal((h.db.prepare('SELECT count(*) AS c FROM tags').get() as { c: number }).c, 0)
+    assert.deepEqual(await readdir(h.photos), [])
+
+    // 同一令牌必须已被解锁，重试可正常 201 入库且仍关联缓存的 ai_profile
+    const retrySave = await fetch(`${h.base}/api/items`, {
+      method: 'POST',
+      body: photoForm(
+        { category: 'outer', studioPreviewToken: token, newTagNames: JSON.stringify(['断连未建标签']) },
+        jpeg1,
+      ),
+    })
+    assert.equal(retrySave.status, 201)
+    const saved = await retrySave.json() as { id: string; imageSource: string; tagIds: string[] }
+    assert.equal(saved.imageSource, 'studio')
+    assert.equal(saved.tagIds.length, 1)
+    const profileRow = h.db.prepare('SELECT ai_profile FROM items WHERE id = ?').get(saved.id) as {
+      ai_profile: string | null
+    }
+    assert.ok(profileRow.ai_profile)
+
+    const filesAfterFirst = (await readdir(h.photos)).sort()
+
+    // 2. POST /api/items 本地抠图分支在 fsync 期间断连 -> 零新增单品、零孤儿文件
+    const localSaveGate = { hit: deferred(), release: deferred() }
+    pauseNextSync = localSaveGate
+    const rawLocalSave = sendRawMultipart(h.base, '/api/items', 'POST', variantJpeg(32), {
+      category: 'top',
+    })
+    const localCall = await cutout.next()
+    const localServerClosed = h.waitServerClose()
+    cutout.succeed(localCall)
+    await localSaveGate.hit.promise
+    rawLocalSave.req.destroy()
+    await Promise.all([rawLocalSave.closed, localServerClosed])
+    const localCleaned = waitForDirMatch(h.photos, filesAfterFirst)
+    localSaveGate.release.resolve()
+    await localCleaned
+
+    assert.equal((h.db.prepare('SELECT count(*) AS c FROM items').get() as { c: number }).c, 1)
+    assert.deepEqual((await readdir(h.photos)).sort(), filesAfterFirst)
+
+    // 3. PUT /api/items/:id/photo 本地抠图分支在 fsync 期间断连 -> 零数据库变更、零孤儿文件
+    await fetch(`${h.base}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ aiStudioDefault: false }),
+    })
+    const beforeItem = await (await fetch(`${h.base}/api/items/${saved.id}`)).json() as {
+      originalUri: string
+      cutoutUri: string
+    }
+    const replaceGate = { hit: deferred(), release: deferred() }
+    pauseNextSync = replaceGate
+    const rawLocalReplace = sendRawMultipart(h.base, `/api/items/${saved.id}/photo`, 'PUT', variantJpeg(33))
+    const replaceCutoutCall = await cutout.next()
+    const replaceServerClosed = h.waitServerClose()
+    cutout.succeed(replaceCutoutCall)
+    await replaceGate.hit.promise
+    rawLocalReplace.req.destroy()
+    await Promise.all([rawLocalReplace.closed, replaceServerClosed])
+    const replaceCleaned = waitForDirMatch(h.photos, filesAfterFirst)
+    replaceGate.release.resolve()
+    await replaceCleaned
+
+    const afterItem = await (await fetch(`${h.base}/api/items/${saved.id}`)).json() as typeof beforeItem
+    assert.equal(afterItem.originalUri, beforeItem.originalUri)
+    assert.equal(afterItem.cutoutUri, beforeItem.cutoutUri)
+    assert.deepEqual((await readdir(h.photos)).sort(), filesAfterFirst)
+  } finally {
+    await h.close()
+    await ark.close()
+    await cutout.close()
+  }
+})
+
+test('旧本地去背景任务无论失败还是成功，均不会覆盖或终结用户刚发起的新重试', async () => {
+  const ark = await startFakeArk()
+  const cutout = await startFakeCutout()
+  ark.setAutoStudio(true)
+  const h = await createTestHarness({
+    cutoutUrl: cutout.url,
+    appOptions: { aiConfig: ark.config() },
+  })
+  try {
+    // 构造两份内容可区分的合法透明 WebP，用于验证旧成功不会被发布
+    const staleWebp = await sharp({
+      create: { width: 32, height: 32, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 1 } },
+    }).webp().toBuffer()
+    const freshWebp = await sharp({
+      create: { width: 32, height: 32, channels: 4, background: { r: 0, g: 255, b: 0, alpha: 1 } },
+    }).webp().toBuffer()
+
+    // 创建基准单品 A
+    const createA = fetch(`${h.base}/api/items`, { method: 'POST', body: photoForm({ category: 'top' }, variantJpeg(41)) })
+    cutout.succeed(await cutout.next())
+    const itemA = await (await createA).json() as { id: string }
+
+    // Case 1: 暂停去背景 A -> 棚拍置 done -> 发起去背景 B -> 让 A 失败 -> B 不得被标 failed，必须真正执行并成功
+    assert.equal((await fetch(`${h.base}/api/items/${itemA.id}/cutout`, { method: 'POST' })).status, 202)
+    const callA = await cutout.next()
+
+    assert.equal((await fetch(`${h.base}/api/items/${itemA.id}/studio`, { method: 'POST' })).status, 200)
+    assert.equal((await fetch(`${h.base}/api/items/${itemA.id}/cutout`, { method: 'POST' })).status, 202)
+
+    cutout.fail(callA, 503)
+    const callB = await cutout.next()
+    // 此时 B 已实际到达抠图服务，且单品仍处于 pending，未被旧 A 的失败终结
+    const midA = await (await fetch(`${h.base}/api/items/${itemA.id}`)).json() as { cutoutStatus: string }
+    assert.equal(midA.cutoutStatus, 'pending')
+
+    cutout.succeed(callB, freshWebp)
+    const doneA = await (async () => {
+      for (;;) {
+        const cur = await (await fetch(`${h.base}/api/items/${itemA.id}`)).json() as {
+          cutoutStatus: string
+          imageSource: string
+          cutoutUri: string
+        }
+        if (cur.cutoutStatus === 'done') return cur
+        await new Promise((r) => setImmediate(r))
+      }
+    })()
+    assert.equal(doneA.imageSource, 'cutout')
+    const bytesA = Buffer.from(await (await fetch(`${h.base}${doneA.cutoutUri}`)).arrayBuffer())
+    assert.deepEqual(bytesA, freshWebp)
+
+    // Case 2: 同场景但让旧 A 返回成功 -> 旧 A 不得接管发布，且不留孤儿文件，新 B 照常执行并落盘 freshWebp
+    const createB = fetch(`${h.base}/api/items`, { method: 'POST', body: photoForm({ category: 'bottom' }, variantJpeg(42)) })
+    cutout.succeed(await cutout.next())
+    const itemB = await (await createB).json() as { id: string }
+
+    assert.equal((await fetch(`${h.base}/api/items/${itemB.id}/cutout`, { method: 'POST' })).status, 202)
+    const staleOkCall = await cutout.next()
+
+    assert.equal((await fetch(`${h.base}/api/items/${itemB.id}/studio`, { method: 'POST' })).status, 200)
+    const filesBeforeStale = (await readdir(h.photos)).sort()
+    assert.equal((await fetch(`${h.base}/api/items/${itemB.id}/cutout`, { method: 'POST' })).status, 202)
+
+    cutout.succeed(staleOkCall, staleWebp)
+    const freshCall = await cutout.next()
+    // 旧 A 成功不得落地额外文件或提前置 done
+    assert.deepEqual((await readdir(h.photos)).sort(), filesBeforeStale)
+    const midB = await (await fetch(`${h.base}/api/items/${itemB.id}`)).json() as { cutoutStatus: string }
+    assert.equal(midB.cutoutStatus, 'pending')
+
+    cutout.succeed(freshCall, freshWebp)
+    const doneB = await (async () => {
+      for (;;) {
+        const cur = await (await fetch(`${h.base}/api/items/${itemB.id}`)).json() as {
+          cutoutStatus: string
+          imageSource: string
+          cutoutUri: string
+        }
+        if (cur.cutoutStatus === 'done') return cur
+        await new Promise((r) => setImmediate(r))
+      }
+    })()
+    assert.equal(doneB.imageSource, 'cutout')
+    const bytesB = Buffer.from(await (await fetch(`${h.base}${doneB.cutoutUri}`)).arrayBuffer())
+    assert.deepEqual(bytesB, freshWebp)
+    // 仅新增 B 的 1 个 .webp 文件，旧 A 没有留下孤儿文件
+    assert.equal((await readdir(h.photos)).length, filesBeforeStale.length + 1)
+  } finally {
+    await h.close()
+    await ark.close()
+    await cutout.close()
+  }
+})
+
+test('服务 shutdown 后拦截暂停上传和暂停读图的迟到 AI 请求（503 + Connection: close 且零上游调用）', async () => {
+  const ark = await startFakeArk()
+  const cutout = await startFakeCutout()
+  let pauseRead: { hit: Deferred; release: Deferred } | null = null
+  const h = await createTestHarness({
+    cutoutUrl: cutout.url,
+    appOptions: {
+      aiConfig: ark.config(),
+      async readOriginalPhoto(path) {
+        if (pauseRead) {
+          const gate = pauseRead
+          pauseRead = null
+          gate.hit.resolve()
+          await gate.release.promise
+        }
+        return readFile(path)
+      },
+    },
+  })
+  try {
+    // 准备一个基准单品用于测详情页读图暂停
+    const createReq = fetch(`${h.base}/api/items`, { method: 'POST', body: photoForm({ category: 'top' }, variantJpeg(51)) })
+    cutout.succeed(await cutout.next())
+    const item = await (await createReq).json() as { id: string }
+
+    // 1. 详情页读图期间客户端断连 -> 绝不调用 Ark
+    const disconnectReadGate = { hit: deferred(), release: deferred() }
+    pauseRead = disconnectReadGate
+    const rawStudio = httpRequest(new URL(`/api/items/${item.id}/studio`, h.base), { method: 'POST' })
+    const rawStudioClosed = deferred()
+    rawStudio.on('close', () => rawStudioClosed.resolve())
+    rawStudio.on('error', () => {})
+    rawStudio.end()
+    const serverClosed = h.waitServerClose()
+    await disconnectReadGate.hit.promise
+    rawStudio.destroy()
+    await Promise.all([rawStudioClosed.promise, serverClosed])
+    disconnectReadGate.release.resolve()
+    // 触发一个普通 GET 确保事件循环走完，再核实零 Ark 调用
+    assert.equal((await fetch(`${h.base}/health`)).status, 200)
+    assert.equal(ark.studioCallCount(), 0)
+
+    // 2. 同时暂停两个请求：A 停在 multipart 上传半途，B 停在详情页 readOriginalPhoto
+    const boundary = '----WearlyPauseBoundary'
+    const partHead = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="photo"; filename="photo.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`,
+    )
+    const partTail = Buffer.from(`\r\n--${boundary}--\r\n`)
+    const totalLen = partHead.length + sampleJpeg.length + partTail.length
+    const uploadUrl = new URL('/api/ai/studio-preview', h.base)
+
+    const uploadSeen = deferred()
+    h.server.once('request', () => uploadSeen.resolve())
+    const uploadResponse = deferred<{ status: number; connection: string | undefined; body: string }>()
+    const pausedUpload = httpRequest({
+      hostname: uploadUrl.hostname,
+      port: uploadUrl.port,
+      path: uploadUrl.pathname,
+      method: 'POST',
+      headers: {
+        'Content-Type': `multipart/form-data; boundary=${boundary}`,
+        'Content-Length': String(totalLen),
+      },
+    }, (res) => {
+      const chunks: Buffer[] = []
+      res.on('data', (chunk: Buffer) => chunks.push(chunk))
+      res.on('end', () => {
+        uploadResponse.resolve({
+          status: res.statusCode ?? 0,
+          connection: res.headers.connection,
+          body: Buffer.concat(chunks).toString('utf8'),
+        })
+      })
+    })
+    pausedUpload.write(partHead)
+    await uploadSeen.promise
+
+    const shutdownReadGate = { hit: deferred(), release: deferred() }
+    pauseRead = shutdownReadGate
+    const pausedReadPromise = fetch(`${h.base}/api/items/${item.id}/studio`, { method: 'POST' })
+    await shutdownReadGate.hit.promise
+
+    // 触发 shutdown，然后放行上传体和读图
+    h.app.shutdown()
+    pausedUpload.write(sampleJpeg)
+    pausedUpload.end(partTail)
+    shutdownReadGate.release.resolve()
+
+    const [uploadRes, readRes] = await Promise.all([uploadResponse.promise, pausedReadPromise])
+    assert.equal(uploadRes.status, 503)
+    assert.equal(uploadRes.connection, 'close')
+    assert.deepEqual(JSON.parse(uploadRes.body), { error: 'ai_unavailable' })
+
+    assert.equal(readRes.status, 503)
+    assert.equal(readRes.headers.get('connection'), 'close')
+    assert.deepEqual(await readRes.json(), { error: 'ai_unavailable' })
+    assert.equal(ark.studioCallCount(), 0)
+  } finally {
+    await h.close()
+    await ark.close()
+    await cutout.close()
+  }
+})
+
+test('studioPreviews 真 LRU 淘汰：失败解锁重试刷新最近使用顺序，保留最近访问令牌', async () => {
+  const ark = await startFakeArk()
+  ark.setAutoStudio(true)
+  let failNextSync = false
+  const h = await createTestHarness({
+    appOptions: {
+      aiConfig: ark.config(),
+      photoOptions: {
+        async syncFile(handle) {
+          if (failNextSync) {
+            failNextSync = false
+            throw new Error('simulated_fsync_failure')
+          }
+          await handle.sync()
+        },
+      },
+    },
+  })
+  try {
+    const entries: Array<{ token: string; jpeg: Buffer }> = []
+    for (let i = 0; i < 16; i++) {
+      const jpeg = variantJpeg(100 + i)
+      const res = await fetch(`${h.base}/api/ai/studio-preview`, {
+        method: 'POST',
+        body: photoForm({}, jpeg),
+      })
+      assert.equal(res.status, 200)
+      entries.push({ token: res.headers.get('x-wearly-studio-token')!, jpeg })
+    }
+
+    // 访问最早的 t0 并触发写盘 fsync 失败：令牌应已取得租约、刷新 LRU 顺序，并在回滚后解锁
+    failNextSync = true
+    const failT0 = await fetch(`${h.base}/api/items`, {
+      method: 'POST',
+      body: photoForm({ category: 'top', studioPreviewToken: entries[0].token }, entries[0].jpeg),
+    })
+    assert.equal(failT0.status, 500)
+
+    // 再生成第 17 张预览，触发淘汰：应淘汰未访问过的 t1，而不是刚访问过的 t0
+    const res16 = await fetch(`${h.base}/api/ai/studio-preview`, {
+      method: 'POST',
+      body: photoForm({}, variantJpeg(150)),
+    })
+    assert.equal(res16.status, 200)
+
+    const tryT1 = await fetch(`${h.base}/api/items`, {
+      method: 'POST',
+      body: photoForm({ category: 'top', studioPreviewToken: entries[1].token }, entries[1].jpeg),
+    })
+    assert.equal(tryT1.status, 409)
+    assert.deepEqual(await tryT1.json(), { error: 'studio_preview_expired' })
+
+    const tryT0 = await fetch(`${h.base}/api/items`, {
+      method: 'POST',
+      body: photoForm({ category: 'top', studioPreviewToken: entries[0].token }, entries[0].jpeg),
+    })
+    assert.equal(tryT0.status, 201)
+  } finally {
+    await h.close()
+    await ark.close()
+  }
+})
+
+test('识图 Prompt 仍仅传前 100 个常用标签，但清洗按衣橱全量标签做同名提升且不受 3 个新词上限截断', async () => {
+  const ark = await startFakeArk()
+  const cutout = await startFakeCutout()
+  const h = await createTestHarness({
+    cutoutUrl: cutout.url,
+    appOptions: { aiConfig: ark.config() },
+  })
+  try {
+    // 插入 105 个标签，其中前 100 个挂到单品上保证使用频次更高，第 105 个排在 Top 100 之外
+    const tagIds: string[] = []
+    for (let i = 1; i <= 105; i++) {
+      const name = `标签编号${String(i).padStart(3, '0')}`
+      const res = await fetch(`${h.base}/api/tags`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      })
+      assert.equal(res.status, 201)
+      const created = await res.json() as { id: string }
+      tagIds.push(created.id)
+    }
+    const itemReq = fetch(`${h.base}/api/items`, { method: 'POST', body: photoForm({ category: 'top' }, variantJpeg(61)) })
+    cutout.succeed(await cutout.next())
+    const anchorItem = await (await itemReq).json() as { id: string }
+    // 给前 100 个标签都增加引用计数，把第 105 个挤出前 100
+    for (let i = 0; i < 100; i++) {
+      h.db.prepare('INSERT OR IGNORE INTO item_tags (item_id, tag_id) VALUES (?, ?)').run(anchorItem.id, tagIds[i])
+    }
+
+    const recognizeReq = fetch(`${h.base}/api/ai/recognize`, {
+      method: 'POST',
+      body: photoForm({}, variantJpeg(62)),
+    })
+    const visionCall = await ark.nextVision()
+    const promptText = JSON.stringify(visionCall.body)
+    assert.match(promptText, /标签编号001/)
+    assert.doesNotMatch(promptText, /标签编号105/)
+
+    // 模型猜出 3 个全新词 + 第 105 个已存在标签（排在第 4 位）
+    ark.respondVision(visionCall, {
+      category: 'top',
+      matchedExistingTags: [],
+      suggestedNewTags: ['新词一', '新词二', '新词三', '标签编号105'],
+      profile: {
+        colors: ['米白'],
+        material: '棉',
+        fit: '标准',
+        season: ['spring'],
+        style: ['简约'],
+        summary: '米白棉质上衣',
+      },
+    })
+    const recognizeRes = await recognizeReq
+    assert.equal(recognizeRes.status, 200)
+    const body = await recognizeRes.json() as {
+      category: string
+      matchedTagIds: string[]
+      suggestedNewTags: string[]
+    }
+    assert.deepEqual(body.suggestedNewTags, ['新词一', '新词二', '新词三'])
+    assert.deepEqual(body.matchedTagIds, [tagIds[104]])
+  } finally {
+    await h.close()
+    await ark.close()
+    await cutout.close()
+  }
+})
+
+test('在线 VACUUM INTO 并发备份在保存真实棚拍与画像后、备份期间换照仍能完整恢复旧棚拍、画像与设置', async () => {
+  const ark = await startFakeArk()
+  const cutout = await startFakeCutout()
+  ark.setAutoStudio(true)
+  ark.setAutoVision(true)
+  const h = await createTestHarness({
+    cutoutUrl: cutout.url,
+    appOptions: { aiConfig: ark.config() },
+  })
+  const scratchDir = await mkdtemp(join(tmpdir(), 'wearly-studio-backup-'))
+  try {
+    // 1. 通过真实 HTTP 走完棚拍预览 + 识图缓存 + 保存单品，并持久化设置 aiStudioDefault=false
+    const jpeg1 = variantJpeg(71)
+    const previewRes = await fetch(`${h.base}/api/ai/studio-preview`, {
+      method: 'POST',
+      body: photoForm({}, jpeg1),
+    })
+    assert.equal(previewRes.status, 200)
+    const expectedStudioWebp = Buffer.from(await previewRes.arrayBuffer())
+    const token = previewRes.headers.get('x-wearly-studio-token')!
+
+    assert.equal((await fetch(`${h.base}/api/ai/recognize`, { method: 'POST', body: photoForm({}, jpeg1) })).status, 200)
+    const createRes = await fetch(`${h.base}/api/items`, {
+      method: 'POST',
+      body: photoForm({ category: 'outer', studioPreviewToken: token }, jpeg1),
+    })
+    assert.equal(createRes.status, 201)
+    const created = await createRes.json() as { id: string }
+
+    const patchSettings = await fetch(`${h.base}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ aiStudioDefault: false }),
+    })
+    assert.equal(patchSettings.status, 200)
+
+    const beforeRow = h.db.prepare(
+      'SELECT original_key, cutout_key, image_source, ai_profile FROM items WHERE id = ?',
+    ).get(created.id) as {
+      original_key: string
+      cutout_key: string
+      image_source: string
+      ai_profile: string | null
+    }
+    assert.equal(beforeRow.image_source, 'studio')
+    assert.ok(beforeRow.ai_profile)
+
+    // 2. 启动在线备份 Worker，在 VACUUM INTO 之后、第一次 copyFileSync 之前通过 Atomics 暂停
+    const snapshotDir = join(scratchDir, 'snapshot')
+    const restoredDir = join(scratchDir, 'restored')
+    const snapshotsModuleUrl = new URL('../snapshots.ts', import.meta.url).href
+    const signal = new Int32Array(new SharedArrayBuffer(8))
+    const backupWorker = new Worker(`
+      import fs from 'node:fs'
+      import { syncBuiltinESMExports } from 'node:module'
+      import { workerData } from 'node:worker_threads'
+
+      const signal = new Int32Array(workerData.sab)
+      const originalCopyFileSync = fs.copyFileSync
+      let paused = false
+      fs.copyFileSync = function (...args) {
+        if (!paused) {
+          paused = true
+          Atomics.store(signal, 0, 1)
+          Atomics.notify(signal, 0)
+          if (Atomics.wait(signal, 1, 0, 10_000) === 'timed-out') {
+            throw new Error('Timed out waiting for concurrent Studio photo replacement')
+          }
+        }
+        return originalCopyFileSync.apply(this, args)
+      }
+      syncBuiltinESMExports()
+      const { backup } = await import(workerData.snapshotsModuleUrl)
+      backup(workerData.dataDir, workerData.snapshotDir)
+    `, {
+      eval: true,
+      workerData: { sab: signal.buffer, snapshotsModuleUrl, dataDir: h.root, snapshotDir },
+    })
+    const workerDone = new Promise<void>((resolve, reject) => {
+      backupWorker.once('error', reject)
+      backupWorker.once('exit', (code) => (
+        code === 0 ? resolve() : reject(new Error(`Backup worker exited with code ${code}`))
+      ))
+    })
+
+    const waitPause = Atomics.waitAsync(signal, 0, 0, 10_000)
+    const pauseResult = waitPause.async ? await waitPause.value : waitPause.value
+    assert.notEqual(pauseResult, 'timed-out')
+
+    // 3. 在备份暂停窗口内通过 HTTP 换照（此时 aiStudioDefault=false 走本地抠图，清空 ai_profile）
+    const jpeg2 = variantJpeg(72)
+    const replaceReq = fetch(`${h.base}/api/items/${created.id}/photo`, {
+      method: 'PUT',
+      body: photoForm({}, jpeg2),
+    })
+    cutout.succeed(await cutout.next(), sampleCutoutWebp)
+    assert.equal((await replaceReq).status, 200)
+
+    // 放行备份并等待完成
+    Atomics.store(signal, 1, 1)
+    Atomics.notify(signal, 1)
+    await workerDone
+
+    // 4. 恢复快照并验证旧棚拍字节、image_source、ai_profile 与 wardrobe_settings 全部完好，线上库已切换为新图
+    restore(snapshotDir, restoredDir)
+    const restoredDb = openDatabase(join(restoredDir, DB_FILENAME), 'test')
+    try {
+      const restoredRow = restoredDb.prepare(
+        'SELECT original_key, cutout_key, image_source, ai_profile FROM items WHERE id = ?',
+      ).get(created.id) as typeof beforeRow
+      const restoredSetting = restoredDb.prepare(
+        'SELECT ai_studio_default FROM wardrobe_settings WHERE wardrobe_id = ?',
+      ).get(LOCAL_WARDROBE_ID) as { ai_studio_default: number }
+      const liveRow = h.db.prepare(
+        'SELECT original_key, cutout_key, image_source, ai_profile FROM items WHERE id = ?',
+      ).get(created.id) as typeof beforeRow
+
+      assert.equal(restoredRow.original_key, beforeRow.original_key)
+      assert.equal(restoredRow.cutout_key, beforeRow.cutout_key)
+      assert.equal(restoredRow.image_source, 'studio')
+      assert.equal(restoredRow.ai_profile, beforeRow.ai_profile)
+      assert.equal(restoredSetting.ai_studio_default, 0)
+      assert.deepEqual(await readFile(join(restoredDir, 'photos', restoredRow.cutout_key)), expectedStudioWebp)
+
+      assert.notEqual(liveRow.original_key, beforeRow.original_key)
+      assert.notEqual(liveRow.cutout_key, beforeRow.cutout_key)
+      assert.equal(liveRow.image_source, 'cutout')
+      assert.equal(liveRow.ai_profile, null)
+    } finally {
+      restoredDb.close()
+    }
+  } finally {
+    await rm(scratchDir, { recursive: true, force: true })
+    await h.close()
     await ark.close()
     await cutout.close()
   }

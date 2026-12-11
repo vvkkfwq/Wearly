@@ -67,6 +67,7 @@ export function createAiService(options: AiServiceOptions) {
 
   let activeStudio = 0
   let activeVision = 0
+  let shuttingDown = false
   const activeControllers = new Set<AbortController>()
   const studioPreviews = new Map<string, StudioPreviewEntry>()
   const profileCache = new Map<string, ProfileCacheEntry>()
@@ -131,6 +132,9 @@ export function createAiService(options: AiServiceOptions) {
     clientSignal: AbortSignal,
     task: (upstreamSignal: AbortSignal) => Promise<T>,
   ): Promise<T> {
+    if (shuttingDown) {
+      throw new AiError('ai_unavailable', 503, 'Server shutting down')
+    }
     if (!config || !provider) {
       throw new AiError('ai_unavailable', 503, 'AI service is not configured')
     }
@@ -165,15 +169,18 @@ export function createAiService(options: AiServiceOptions) {
       if (clientSignal.aborted) {
         throw new AiError('ai_aborted', 499, 'Client disconnected')
       }
-      if (shutdownController.signal.aborted) {
+      if (shuttingDown || shutdownController.signal.aborted) {
         throw new AiError('ai_unavailable', 503, 'Server shutting down')
+      }
+      if (timeoutSignal.aborted) {
+        throw new AiError('ai_timeout', 504, `AI ${kind} timed out`)
       }
       return result
     } catch (error) {
       if (clientSignal.aborted) {
         throw new AiError('ai_aborted', 499, 'Client disconnected')
       }
-      if (shutdownController.signal.aborted) {
+      if (shuttingDown || shutdownController.signal.aborted) {
         throw new AiError('ai_unavailable', 503, 'Server shutting down')
       }
       if (timeoutSignal.aborted) {
@@ -223,6 +230,9 @@ export function createAiService(options: AiServiceOptions) {
         studioPreviews.delete(token)
         return { kind: 'expired' }
       }
+      // 刷新 Map 插入顺序以实现真 LRU，避免刚访问/失败解锁重试的令牌最先被淘汰。
+      studioPreviews.delete(token)
+      studioPreviews.set(token, entry)
       entry.inUse = true
       let settled = false
       return {
@@ -290,6 +300,7 @@ export function createAiService(options: AiServiceOptions) {
     },
 
     abortAll() {
+      shuttingDown = true
       for (const controller of activeControllers) {
         controller.abort()
       }

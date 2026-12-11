@@ -95,6 +95,7 @@ export function createCutoutWorker(db: DatabaseSync, directory: string, endpoint
   let outstanding = 0
   const previews = new Map<string, PreviewEntry>()
   const retries = new Set<string>()
+  const retryGenerations = new Map<string, number>()
 
   function schedule(service: URL, jpeg: Buffer, signal?: AbortSignal) {
     outstanding++
@@ -174,18 +175,27 @@ export function createCutoutWorker(db: DatabaseSync, directory: string, endpoint
         const item = nextItem.get(LOCAL_WARDROBE_ID) as PendingItem | undefined
         if (!item) return
         const keys = [LOCAL_WARDROBE_ID, item.id, item.original_key] as const
+        const generation = retryGenerations.get(item.id) ?? 0
+        const isCurrentGeneration = () => (retryGenerations.get(item.id) ?? 0) === generation
         const retry = retries.delete(item.id)
         try {
           const jpeg = await readFile(join(directory, item.original_key))
           const earlyEntry = retry ? undefined : cachedPreview(photoHash(jpeg))
           const webp = await (earlyEntry ? earlyEntry.result : schedule(service, jpeg))
-          // 换照时文件键会变，旧任务只能更新它开始处理时对应的照片。
-          const unused = await saveCutout(directory, webp,
-            (key) => publish.run('done', key, key, ...keys).changes ? null : key)
+          if (!isCurrentGeneration()) continue
+          // 换照或新一轮明确重试都会推进键/代次，旧任务只能更新它开始处理时对应的那一代任务。
+          const unused = await saveCutout(directory, webp, (key) => {
+            if (!isCurrentGeneration()) return key
+            return publish.run('done', key, key, ...keys).changes ? null : key
+          })
           if (unused) await rm(join(directory, unused), { force: true }).catch(console.error)
+          if (isCurrentGeneration()) retryGenerations.delete(item.id)
         } catch (error) {
-          publish.run('failed', null, null, ...keys)
-          console.error(`Cutout failed for item ${item.id}:`, error)
+          if (isCurrentGeneration()) {
+            publish.run('failed', null, null, ...keys)
+            retryGenerations.delete(item.id)
+            console.error(`Cutout failed for item ${item.id}:`, error)
+          }
         }
       }
     } finally {
@@ -199,6 +209,7 @@ export function createCutoutWorker(db: DatabaseSync, directory: string, endpoint
       if (endpoint && !running) void drain(endpoint).catch(console.error)
     },
     forceRetry(id: string) {
+      retryGenerations.set(id, (retryGenerations.get(id) ?? 0) + 1)
       retries.add(id)
     },
   }

@@ -53,7 +53,6 @@ export function createTagStore(db: DatabaseSync) {
     FROM tags t
     WHERE t.wardrobe_id = ?
     ORDER BY usage_count DESC, t.created_at ASC, t.id ASC
-    LIMIT ?
   `)
   const getItemTags = db.prepare(`
     SELECT t.id FROM item_tags it
@@ -82,8 +81,8 @@ export function createTagStore(db: DatabaseSync) {
     tagsExist(tagIds: string[], wardrobeId = LOCAL_WARDROBE_ID): boolean {
       return tagIds.every((id) => Boolean(findTag.get(wardrobeId, id)))
     },
-    listTagSummaries(wardrobeId: string, limit = 100): Array<{ id: string; name: string; norm: string }> {
-      return listSummaries.all(wardrobeId, limit).map((row) => {
+    listTagSummaries(wardrobeId: string): Array<{ id: string; name: string; norm: string }> {
+      return listSummaries.all(wardrobeId).map((row) => {
         const entry = row as { id: string; name: string; name_norm: string }
         return { id: entry.id, name: entry.name, norm: entry.name_norm }
       })

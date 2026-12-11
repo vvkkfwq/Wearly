@@ -47,6 +47,7 @@ export interface AppRuntimeOptions extends AuthRuntimeOptions {
   studioPreviewTtlMs?: number
   profileCacheTtlMs?: number
   photoOptions?: SavePhotoOptions
+  readOriginalPhoto?: (path: string) => Promise<Buffer>
 }
 
 export type WearlyApp = Express & { shutdown: () => void }
@@ -110,7 +111,11 @@ async function withClientDisconnect<T>(
   const onClose = () => {
     if (!res.writableEnded) controller.abort()
   }
-  res.on('close', onClose)
+  if ((res.destroyed || res.closed) && !res.writableEnded) {
+    controller.abort()
+  } else {
+    res.on('close', onClose)
+  }
   try {
     return await run(controller.signal)
   } finally {
@@ -153,6 +158,7 @@ export function createApp(
     profileTtlMs: options.profileCacheTtlMs,
   })
   const photoOptions = options.photoOptions
+  const readOriginalPhoto = options.readOriginalPhoto ?? readFile
 
   async function renderCutout(jpeg: Buffer, res: Response, signal?: AbortSignal) {
     if (!cutoutUrl) {
@@ -334,7 +340,7 @@ export function createApp(
     if (!aiService.enabled) {
       return res.status(503).json({ error: 'ai_unavailable' })
     }
-    const existingTags = tagStore.listTagSummaries(LOCAL_WARDROBE_ID, 100)
+    const existingTags = tagStore.listTagSummaries(LOCAL_WARDROBE_ID)
     await withClientDisconnect(res, async (signal) => {
       try {
         const result = await aiService.recognize(LOCAL_WARDROBE_ID, req.file!.buffer, existingTags, signal)
@@ -384,77 +390,91 @@ export function createApp(
       return res.status(409).json({ error: 'tag_unavailable' })
     }
 
-    let webp: Buffer | undefined
-    let imageSource: 'cutout' | 'studio' = 'cutout'
-    let lease: ReturnType<typeof aiService.acquireStudioPreview> extends infer O
-      ? O extends { kind: 'ok'; lease: infer L } ? L | undefined : never
-      : never
-
-    if (studioPreviewToken) {
-      const acquired = aiService.acquireStudioPreview(LOCAL_WARDROBE_ID, studioPreviewToken, req.file!.buffer)
-      if (acquired.kind === 'expired') {
-        return res.status(409).json({ error: 'studio_preview_expired' })
-      }
-      if (acquired.kind === 'in_use') {
-        return res.status(409).json({ error: 'studio_preview_in_use' })
-      }
-      lease = acquired.lease
-      webp = lease.webp
-      imageSource = 'studio'
-    } else {
-      webp = await renderCutout(req.file!.buffer, res)
-      if (!webp) return
-    }
-
     const id = randomUUID()
     const tagUnavailable = new Error('Tag unavailable')
     const tooManyTags = new Error('Too many tags')
-    const cachedProfile = aiService.peekCachedProfile(LOCAL_WARDROBE_ID, req.file!.buffer)
+    const abortedError = new Error('Client disconnected before publish')
 
-    try {
-      const item = await savePhotoWithCutout(
-        imageDirectory,
-        req.file!.buffer,
-        webp,
-        ({ originalKey, cutoutKey }) =>
-          transaction(db, () => {
-            if (tagIds && !tagStore.tagsExist(tagIds)) throw tagUnavailable
-            const resolvedNewIds = newTags.length > 0
-              ? tagStore.resolveOrCreateTags(LOCAL_WARDROBE_ID, newTags)
-              : []
-            const finalTagIds = [...new Set([...(tagIds ?? []), ...resolvedNewIds])]
-            if (finalTagIds.length > MAX_ENTITY_TAGS) throw tooManyTags
-            const created = insertItem.get(
-              id,
-              LOCAL_WARDROBE_ID,
-              category,
-              originalKey,
-              cutoutKey,
-              Date.now(),
-              imageSource,
-              cachedProfile,
-            )
-            if (finalTagIds.length > 0) tagStore.setItemTags(id, finalTagIds)
-            return created
-          }),
-        photoOptions,
-      )
-      lease?.commit()
-      aiService.deleteCachedProfile(LOCAL_WARDROBE_ID, req.file!.buffer)
-      res.status(201).location(`/api/items/${id}`).json(itemResponse(item))
-    } catch (error) {
-      if (error === tooManyTags) {
-        res.status(400).json({ error: 'too_many_tags' })
-        return
+    await withClientDisconnect(res, async (signal) => {
+      if (signal.aborted || res.writableEnded) return
+
+      let webp: Buffer | undefined
+      let imageSource: 'cutout' | 'studio' = 'cutout'
+      let lease: ReturnType<typeof aiService.acquireStudioPreview> extends infer O
+        ? O extends { kind: 'ok'; lease: infer L } ? L | undefined : never
+        : never
+
+      try {
+        if (studioPreviewToken) {
+          const acquired = aiService.acquireStudioPreview(LOCAL_WARDROBE_ID, studioPreviewToken, req.file!.buffer)
+          if (acquired.kind === 'expired') {
+            res.status(409).json({ error: 'studio_preview_expired' })
+            return
+          }
+          if (acquired.kind === 'in_use') {
+            res.status(409).json({ error: 'studio_preview_in_use' })
+            return
+          }
+          lease = acquired.lease
+          webp = lease.webp
+          imageSource = 'studio'
+        } else {
+          webp = await renderCutout(req.file!.buffer, res, signal)
+          if (!webp || signal.aborted || res.writableEnded) return
+        }
+
+        if (signal.aborted || res.writableEnded) return
+        const cachedProfile = aiService.peekCachedProfile(LOCAL_WARDROBE_ID, req.file!.buffer)
+        const item = await savePhotoWithCutout(
+          imageDirectory,
+          req.file!.buffer,
+          webp,
+          ({ originalKey, cutoutKey }) => {
+            if (signal.aborted) throw abortedError
+            return transaction(db, () => {
+              if (tagIds && !tagStore.tagsExist(tagIds)) throw tagUnavailable
+              const resolvedNewIds = newTags.length > 0
+                ? tagStore.resolveOrCreateTags(LOCAL_WARDROBE_ID, newTags)
+                : []
+              const finalTagIds = [...new Set([...(tagIds ?? []), ...resolvedNewIds])]
+              if (finalTagIds.length > MAX_ENTITY_TAGS) throw tooManyTags
+              const created = insertItem.get(
+                id,
+                LOCAL_WARDROBE_ID,
+                category,
+                originalKey,
+                cutoutKey,
+                Date.now(),
+                imageSource,
+                cachedProfile,
+              )
+              if (finalTagIds.length > 0) tagStore.setItemTags(id, finalTagIds)
+              return created
+            })
+          },
+          photoOptions,
+        )
+        // 数据库事务已提交：无论随后回写响应时连接是否断开，令牌与画像缓存都必须立即收敛。
+        lease?.commit()
+        aiService.deleteCachedProfile(LOCAL_WARDROBE_ID, req.file!.buffer)
+        if (!res.writableEnded) {
+          res.status(201).location(`/api/items/${id}`).json(itemResponse(item))
+        }
+      } catch (error) {
+        if (error === abortedError || signal.aborted || res.writableEnded) return
+        if (error === tooManyTags) {
+          res.status(400).json({ error: 'too_many_tags' })
+          return
+        }
+        if (error === tagUnavailable) {
+          res.status(409).json({ error: 'tag_unavailable' })
+          return
+        }
+        throw error
+      } finally {
+        lease?.release()
       }
-      if (error === tagUnavailable) {
-        res.status(409).json({ error: 'tag_unavailable' })
-        return
-      }
-      throw error
-    } finally {
-      lease?.release()
-    }
+    })
   })
 
   app.patch('/api/items/:id', (req, res) => {
@@ -496,12 +516,14 @@ export function createApp(
     if (!aiService.enabled) return res.status(503).json({ error: 'ai_unavailable' })
     if (!canGenerateStudio(current)) return res.status(409).json({ error: 'studio_unavailable' })
 
-    const jpeg = await readFile(join(imageDirectory, current.original_key))
     const photoChanged = new Error('Photo changed during studio generation')
     const abortedError = new Error('Client disconnected before publish')
 
     await withClientDisconnect(res, async (signal) => {
       try {
+        if (signal.aborted || res.writableEnded) return
+        const jpeg = await readOriginalPhoto(join(imageDirectory, current.original_key))
+        if (signal.aborted || res.writableEnded) return
         const webp = await aiService.generateStudioForItem(
           LOCAL_WARDROBE_ID,
           jpeg,
