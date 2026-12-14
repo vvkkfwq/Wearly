@@ -497,10 +497,11 @@ async function onSave() {
   position: relative;
   height: clamp(204px, min(calc(100svh - 370px), calc((100vw - 2 * var(--gutter)) / 1.15)), 376px);
   margin-top: 4px;
-  padding: 7% 9%;
+  padding: 0;
   border: 1px solid var(--line);
   border-radius: 24px;
   box-shadow: var(--shadow-sm);
+  overflow: hidden;
 }
 
 .preview.empty {

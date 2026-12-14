@@ -53,7 +53,9 @@ const emit = defineEmits<{ select: []; 'toggle-favorite': [] }>()
 <style lang="scss" scoped>
 .card-shell {
   position: relative;
+  z-index: 0;
   min-width: 0;
+  isolation: isolate;
 }
 
 .card {
@@ -76,7 +78,7 @@ const emit = defineEmits<{ select: []; 'toggle-favorite': [] }>()
 
 .puzzle-area {
   position: absolute;
-  inset: 9% 8%;
+  inset: 0;
 }
 
 .fav-btn,

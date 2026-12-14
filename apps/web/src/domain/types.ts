@@ -1,4 +1,4 @@
-/** 品类。同时决定单品在搭配拼图中的位置，见 categories.ts */
+/** 品类。搭配拼图中的构图规则见 puzzleLayout.ts */
 export type Category =
   | 'top'        // 上衣
   | 'bottom'     // 下装（裤 / 半身裙）

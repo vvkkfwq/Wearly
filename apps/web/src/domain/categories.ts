@@ -1,25 +1,20 @@
 import type { Category } from './types'
 
-export type PuzzleZone = 'upper' | 'lower' | 'tall'
-
 export interface CategoryDef {
   key: Category
   label: string
-  zone: PuzzleZone
   /** 一套搭配里最多放几件，超出的不显示 */
   maxPerOutfit: number
-  /** 多件时在槽位内横向错位重叠 */
-  overlap: boolean
 }
 
 export const CATEGORIES: readonly CategoryDef[] = [
-  { key: 'top',       label: '上衣',   zone: 'upper', maxPerOutfit: 3, overlap: true  },
-  { key: 'bottom',    label: '下装',   zone: 'tall', maxPerOutfit: 1, overlap: false },
-  { key: 'dress',     label: '连衣裙', zone: 'tall', maxPerOutfit: 1, overlap: false },
-  { key: 'outer',     label: '外套',   zone: 'upper', maxPerOutfit: 1, overlap: false },
-  { key: 'shoes',     label: '鞋',     zone: 'lower', maxPerOutfit: 1, overlap: false },
-  { key: 'bag',       label: '包',     zone: 'lower', maxPerOutfit: 1, overlap: false },
-  { key: 'accessory', label: '配饰',   zone: 'lower', maxPerOutfit: 3, overlap: true  },
+  { key: 'top',       label: '上衣',   maxPerOutfit: 3 },
+  { key: 'bottom',    label: '下装',   maxPerOutfit: 1 },
+  { key: 'dress',     label: '连衣裙', maxPerOutfit: 1 },
+  { key: 'outer',     label: '外套',   maxPerOutfit: 1 },
+  { key: 'shoes',     label: '鞋',     maxPerOutfit: 1 },
+  { key: 'bag',       label: '包',     maxPerOutfit: 1 },
+  { key: 'accessory', label: '配饰',   maxPerOutfit: 3 },
 ]
 
 const BY_KEY = new Map(CATEGORIES.map((c) => [c.key, c]))

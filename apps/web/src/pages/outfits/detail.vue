@@ -362,10 +362,11 @@ async function removeOutfit() {
   aspect-ratio: 4 / 5;
   max-height: 54svh;
   margin-top: 6px;
-  padding: 8% 9%;
+  padding: 0;
   border: 1px solid var(--line);
   border-radius: 24px;
   box-shadow: var(--shadow-sm);
+  overflow: hidden;
 }
 
 .tags-section {
