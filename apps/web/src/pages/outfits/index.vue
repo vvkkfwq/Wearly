@@ -130,7 +130,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import ActiveTagStrip from '@/components/ActiveTagStrip.vue'
 import OutfitCard from '@/components/OutfitCard.vue'
@@ -147,6 +147,7 @@ import { listTags } from '@/api/tags'
 import { formatEditorialDate } from '@/domain/dateLabel'
 import { orderedOutfits, resetOrder } from '@/domain/outfitOrder'
 import { remainingBatchPreviewCount } from '@/domain/progressiveList'
+import { prefersReducedMotion } from '@/domain/reducedMotion'
 import { matchesAllTags } from '@/domain/tags'
 import { useProgressiveList } from '@/domain/useProgressiveList'
 import type { Item, Outfit, Tag } from '@/domain/types'
@@ -165,6 +166,29 @@ const spinning = ref(false)
 const shuffleVersion = ref(0)
 const pendingFavorites = new Set<string>()
 const cachedRowItems = new Map<string, Item[]>()
+const leavingFavoriteIds = ref<Set<string>>(new Set())
+const leavingTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+function clearLeavingFavorite(outfitId: string) {
+  const timer = leavingTimers.get(outfitId)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    leavingTimers.delete(outfitId)
+  }
+  if (!leavingFavoriteIds.value.has(outfitId)) return
+  const next = new Set(leavingFavoriteIds.value)
+  next.delete(outfitId)
+  leavingFavoriteIds.value = next
+}
+
+function clearAllLeavingFavorites() {
+  for (const timer of leavingTimers.values()) clearTimeout(timer)
+  leavingTimers.clear()
+  if (leavingFavoriteIds.value.size > 0) leavingFavoriteIds.value = new Set()
+}
+
+watch(viewFilter, clearAllLeavingFavorites)
+onBeforeUnmount(clearAllLeavingFavorites)
 
 async function load() {
   todayLabel.value = formatEditorialDate()
@@ -239,16 +263,28 @@ async function shuffle() {
 async function toggleFavorite(outfit: Outfit) {
   if (pendingFavorites.has(outfit.id) || !outfits.value) return
   const next = !outfit.favorite
+  clearLeavingFavorite(outfit.id)
+  if (viewFilter.value === 'favorites' && !next && !prefersReducedMotion()) {
+    const nextLeaving = new Set(leavingFavoriteIds.value)
+    nextLeaving.add(outfit.id)
+    leavingFavoriteIds.value = nextLeaving
+    leavingTimers.set(
+      outfit.id,
+      setTimeout(() => clearLeavingFavorite(outfit.id), 220),
+    )
+  }
   pendingFavorites.add(outfit.id)
   outfits.value = outfits.value.map((entry) =>
     entry.id === outfit.id ? { ...entry, favorite: next } : entry
   )
   try {
     const updated = await updateOutfit(outfit.id, { favorite: next })
+    if (updated.favorite) clearLeavingFavorite(updated.id)
     outfits.value = outfits.value.map((entry) =>
       entry.id === updated.id ? updated : entry
     )
   } catch {
+    if (!next) clearLeavingFavorite(outfit.id)
     outfits.value = outfits.value.map((entry) =>
       entry.id === outfit.id ? { ...entry, favorite: !next } : entry
     )
@@ -288,7 +324,7 @@ const rows = computed(() => {
 
 const visibleRows = computed(() =>
   rows.value.filter((row) =>
-    (viewFilter.value !== 'favorites' || row.outfit.favorite) &&
+    (viewFilter.value !== 'favorites' || row.outfit.favorite || leavingFavoriteIds.value.has(row.outfit.id)) &&
     matchesAllTags(row.outfit.tagIds, selectedTagIds.value)
   )
 )

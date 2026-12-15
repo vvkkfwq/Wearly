@@ -9,7 +9,7 @@
     />
 
     <view class="preview garment-surface" :class="{ empty: !selected.length }">
-      <OutfitPuzzle v-if="selected.length" :items="selected" />
+      <OutfitPuzzle v-if="selected.length" :items="selected" :animated="userInteracted" />
       <view v-else class="preview-empty">
         <text class="empty-title">搭配画布</text>
         <text class="empty-sub">在下方轻点单品即可实时预览</text>
@@ -248,6 +248,7 @@ const tagPickerOpen = ref(false)
 const filterPopupOpen = ref(false)
 const loadFailed = ref(false)
 const selected = ref<Item[]>([])
+const userInteracted = ref(false)
 const initialLoaded = ref(false)
 const saving = ref(false)
 const editingId = ref('')
@@ -444,6 +445,7 @@ function goBack() {
 }
 
 function onToggle(item: Item) {
+  userInteracted.value = true
   const previous = selected.value
   selected.value = toggleSelection(previous, item)
 
@@ -457,6 +459,7 @@ function onToggle(item: Item) {
 }
 
 function clearSelection() {
+  userInteracted.value = true
   selected.value = []
 }
 

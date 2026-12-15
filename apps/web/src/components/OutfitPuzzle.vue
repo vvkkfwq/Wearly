@@ -6,11 +6,14 @@
       :class="{ done: allSettled }"
       aria-hidden="true"
     />
-    <view class="puzzle-stage">
+    <view class="puzzle-stage" :class="{ animated }">
       <view
         v-for="piece in pieces"
         :key="piece.item.id"
         class="piece"
+        :class="{
+          entering: animated && enteringIds.has(piece.item.id) && settledKeys.has(imageKey(piece.item)),
+        }"
         :style="{
           left: `${piece.left}%`,
           top: `${piece.top}%`,
@@ -18,6 +21,7 @@
           height: `${piece.height}%`,
           zIndex: piece.zIndex,
         }"
+        @animationend="onPieceEntered(piece.item.id)"
       >
         <GarmentImage
           :item="piece.item"
@@ -33,8 +37,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { imageKey } from '@/domain/imageLoadCache'
 import { layoutOutfit } from '@/domain/puzzleLayout'
+import { prefersReducedMotion } from '@/domain/reducedMotion'
 import { useItemImageLoading } from '@/domain/useImageLoading'
 import type { Item } from '@/domain/types'
 import GarmentImage from './GarmentImage.vue'
@@ -43,14 +49,53 @@ const props = withDefaults(defineProps<{
   items: Item[]
   dense?: boolean
   eager?: boolean
+  animated?: boolean
 }>(), {
   dense: false,
   eager: false,
+  animated: false,
 })
 
 const pieces = computed(() => layoutOutfit(props.items, { dense: props.dense }))
-const { allSettled, shimmerActive, onItemSettled } = useItemImageLoading(() =>
+const { settledKeys, allSettled, shimmerActive, onItemSettled } = useItemImageLoading(() =>
   pieces.value.map((piece) => piece.item),
+)
+
+const seenIds = new Set<string>()
+const enteringIds = ref<Set<string>>(new Set())
+
+function onPieceEntered(id: string) {
+  if (!enteringIds.value.has(id)) return
+  const next = new Set(enteringIds.value)
+  next.delete(id)
+  enteringIds.value = next
+}
+
+watch(
+  () => pieces.value.map((piece) => piece.item.id),
+  (ids) => {
+    const currentSet = new Set(ids)
+    for (const id of [...seenIds]) {
+      if (!currentSet.has(id)) seenIds.delete(id)
+    }
+
+    const nextEntering = new Set([...enteringIds.value].filter((id) => currentSet.has(id)))
+    let changed = nextEntering.size !== enteringIds.value.size
+    const canAnimate = props.animated && !prefersReducedMotion()
+
+    for (const id of ids) {
+      if (!seenIds.has(id)) {
+        seenIds.add(id)
+        if (canAnimate && !nextEntering.has(id)) {
+          nextEntering.add(id)
+          changed = true
+        }
+      }
+    }
+
+    if (changed) enteringIds.value = nextEntering
+  },
+  { immediate: true },
 )
 </script>
 
@@ -84,6 +129,52 @@ const { allSettled, shimmerActive, onItemSettled } = useItemImageLoading(() =>
   align-items: center;
   justify-content: center;
   pointer-events: none;
+}
+
+.puzzle-stage.animated .piece {
+  transition:
+    left 0.26s var(--ease-out),
+    top 0.26s var(--ease-out),
+    width 0.26s var(--ease-out),
+    height 0.26s var(--ease-out);
+}
+
+.puzzle-stage.animated .piece.entering {
+  animation: wearly-piece-enter 0.24s var(--ease-out);
+}
+
+.puzzle-stage.animated :deep(.img) {
+  transition:
+    opacity 0.2s var(--ease-out),
+    transform 0.22s var(--ease-out),
+    object-position 0.26s var(--ease-out);
+}
+
+.puzzle-stage.animated :deep(.img.instant) {
+  transition: object-position 0.26s var(--ease-out);
+}
+
+@keyframes wearly-piece-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .puzzle-stage.animated .piece,
+  .puzzle-stage.animated :deep(.img),
+  .puzzle-stage.animated :deep(.img.instant) {
+    transition: none;
+  }
+
+  .puzzle-stage.animated .piece.entering {
+    animation: none;
+  }
 }
 
 .more {

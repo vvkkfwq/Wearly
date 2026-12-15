@@ -146,7 +146,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import ActiveTagStrip from '@/components/ActiveTagStrip.vue'
 import CategoryTabs, { type CategoryFilter } from '@/components/CategoryTabs.vue'
@@ -166,10 +166,12 @@ import { remainingBatchPreviewCount } from '@/domain/progressiveList'
 import { matchesAllTags } from '@/domain/tags'
 import { useCutoutPolling } from '@/domain/useCutoutPolling'
 import { useProgressiveList } from '@/domain/useProgressiveList'
+import { loadWardrobeColumns, saveWardrobeColumns, type WardrobeColumns } from '@/api/wardrobeColumns'
 import type { Item, Tag } from '@/domain/types'
 
 const filter = ref<CategoryFilter>('all')
-const columns = ref<2 | 3>(3)
+const columns = ref<WardrobeColumns>(loadWardrobeColumns())
+watch(columns, (next) => saveWardrobeColumns(next))
 const items = ref<Item[] | null>(null)
 const tags = ref<Tag[]>([])
 const tagsFailed = ref(false)
