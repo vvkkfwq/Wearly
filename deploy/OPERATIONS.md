@@ -88,7 +88,8 @@ git rev-parse --short HEAD
 
 ```sh
 cd "$HOME/wearly" &&
-  install -m 0600 .env "$HOME/wearly.next/.env" &&
+  sudo install -m 0600 -o "$(sudo stat -c %u .env)" -g "$(sudo stat -c %g .env)" \
+    .env "$HOME/wearly.next/.env" &&
   cd "$HOME/wearly.next" &&
   sudo docker compose config --quiet &&
   sudo docker compose build web api
