@@ -86,18 +86,30 @@
         @action="viewFilter = 'all'"
       />
 
-      <view v-else class="grid">
-        <OutfitCard
-          v-for="(row, index) in visibleRows"
-          :key="row.outfit.id"
-          :items="row.items"
-          :favorite="row.outfit.favorite"
-          can-favorite
-          :aria-label="`第 ${index + 1} 套搭配，${row.items.length} 件单品${row.outfit.favorite ? '，已收藏' : ''}`"
-          @select="open(row.outfit.id)"
-          @toggle-favorite="toggleFavorite(row.outfit)"
-        />
-      </view>
+      <template v-else>
+        <view class="grid">
+          <OutfitCard
+            v-for="(row, index) in renderedRows"
+            :key="row.outfit.id"
+            :items="row.items"
+            :favorite="row.outfit.favorite"
+            can-favorite
+            :eager="index < 6"
+            :aria-label="`第 ${index + 1} 套搭配，${row.items.length} 件单品${row.outfit.favorite ? '，已收藏' : ''}`"
+            @select="open(row.outfit.id)"
+            @toggle-favorite="toggleFavorite(row.outfit)"
+          />
+        </view>
+        <ProgressiveSentinel
+          ref="sentinelRef"
+          :has-more="hasMore"
+          :manual-fallback="manualFallback"
+          bottom-clearance
+          @load-more="loadMore"
+        >
+          <SkeletonCards class="more-cards" :count="moreSkeletonCount" compact aria-hidden="true" />
+        </ProgressiveSentinel>
+      </template>
     </template>
 
     <TabCenterAction v-show="!tagPopupOpen" label="新建搭配" @click="goCreate" />
@@ -122,6 +134,7 @@ import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import ActiveTagStrip from '@/components/ActiveTagStrip.vue'
 import OutfitCard from '@/components/OutfitCard.vue'
+import ProgressiveSentinel from '@/components/ProgressiveSentinel.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonCards from '@/components/SkeletonCards.vue'
 import TabCenterAction from '@/components/TabCenterAction.vue'
@@ -133,7 +146,9 @@ import { listOutfits, updateOutfit } from '@/api/outfits'
 import { listTags } from '@/api/tags'
 import { formatEditorialDate } from '@/domain/dateLabel'
 import { orderedOutfits, resetOrder } from '@/domain/outfitOrder'
+import { remainingBatchPreviewCount } from '@/domain/progressiveList'
 import { matchesAllTags } from '@/domain/tags'
+import { useProgressiveList } from '@/domain/useProgressiveList'
 import type { Item, Outfit, Tag } from '@/domain/types'
 
 const outfits = ref<Outfit[] | null>(null)
@@ -147,7 +162,9 @@ const itemCount = ref(0)
 const loadFailed = ref(false)
 const viewFilter = ref<'all' | 'favorites'>('all')
 const spinning = ref(false)
+const shuffleVersion = ref(0)
 const pendingFavorites = new Set<string>()
+const cachedRowItems = new Map<string, Item[]>()
 
 async function load() {
   todayLabel.value = formatEditorialDate()
@@ -213,6 +230,7 @@ function countMatchingOutfits(draftIds: string[]) {
 
 async function shuffle() {
   spinning.value = true
+  shuffleVersion.value += 1
   resetOrder()
   await load()
   window.setTimeout(() => { spinning.value = false }, 260)
@@ -245,18 +263,51 @@ const favoriteCount = computed(() =>
 )
 const todayLabel = ref(formatEditorialDate())
 
-const rows = computed(() =>
-  (outfits.value ?? []).map((outfit) => ({
-    outfit,
-    items: outfit.itemIds.map((id) => itemsById.value.get(id)).filter((i): i is Item => !!i),
-  }))
-)
+const rows = computed(() => {
+  const byId = itemsById.value
+  const list = outfits.value ?? []
+  const nextCache = new Map<string, Item[]>()
+  const result = list.map((outfit) => {
+    const resolved = outfit.itemIds
+      .map((id) => byId.get(id))
+      .filter((i): i is Item => !!i)
+    const prev = cachedRowItems.get(outfit.id)
+    // 收藏切换只更新 outfit 字段，保持单品数组引用稳定，避免整页重算拼图布局
+    const stable = prev &&
+      prev.length === resolved.length &&
+      prev.every((entry, idx) => entry === resolved[idx])
+      ? prev
+      : resolved
+    nextCache.set(outfit.id, stable)
+    return { outfit, items: stable }
+  })
+  cachedRowItems.clear()
+  for (const [key, val] of nextCache) cachedRowItems.set(key, val)
+  return result
+})
 
 const visibleRows = computed(() =>
   rows.value.filter((row) =>
     (viewFilter.value !== 'favorites' || row.outfit.favorite) &&
     matchesAllTags(row.outfit.tagIds, selectedTagIds.value)
   )
+)
+
+const {
+  visibleItems: renderedRows,
+  visibleCount: renderedCount,
+  hasMore,
+  manualFallback,
+  sentinelRef,
+  loadMore,
+} = useProgressiveList({
+  items: visibleRows,
+  initialSize: 10,
+  stepSize: 8,
+  resetKey: computed(() => `${viewFilter.value}|${selectedTagIds.value.join(',')}|${shuffleVersion.value}`),
+})
+const moreSkeletonCount = computed(() =>
+  remainingBatchPreviewCount(visibleRows.value.length, renderedCount.value, 2),
 )
 
 function openSettings() {
@@ -367,6 +418,10 @@ function goCreate() {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px 12px;
-  padding: 4px 0 var(--sp-8);
+  padding: 4px 0 0;
+}
+
+.more-cards {
+  margin-top: 14px;
 }
 </style>

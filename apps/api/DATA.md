@@ -55,7 +55,7 @@ npm --prefix apps/api run migrate
 npm --prefix apps/api start
 ```
 
-迁移创建生产库和表。API 首次启动会初始化共享衣橱。反向代理通过 HTTPS 提供 H5 并将 `/api` 转发至 `127.0.0.1:$PORT`，保留外部 `Host`、`Origin` 与 `X-Forwarded-For`。API 通过共享口令与长期 `HttpOnly` 会话 Cookie 保护所有需登录的数据 `/api` 接口和照片直链（登录/登出/会话状态与健康检查等入口独立放行），来源校验用于约束浏览器请求。
+迁移创建生产库和表。API 首次启动会初始化共享衣橱。反向代理通过 HTTPS 提供 H5 并将 `/api` 转发至 `127.0.0.1:$PORT`，保留外部 `Host`、`Origin` 与 `X-Forwarded-For`。API 通过共享口令与长期 `HttpOnly` 会话 Cookie 保护所有需登录的数据 `/api` 接口和照片直链（登录/登出/会话状态与健康检查等入口独立放行），来源校验用于约束浏览器请求。`/api/items/:id/photo` 与 `/api/items/:id/cutout` 携带版本查询参数 `?v=<key>`，当版本键与当前文件一致且文件存在时返回 `Cache-Control: private, no-cache` 与强 `ETag`（先验证当前会话与 `If-Match` 前置条件，再协商 `304 Not Modified`，不会在无鉴权状态残留长期强缓存）；缺省或过期 `?v=` 不会返回 `ETag` 或 `304`，与 `401` / `404` / `412` 等错误响应一律返回 `Cache-Control: no-store`，退出登录额外下发 `Clear-Site-Data: "cache"` 清理 HTTPS 浏览器的私有照片缓存。
 
 ## 衣橱设置 API
 

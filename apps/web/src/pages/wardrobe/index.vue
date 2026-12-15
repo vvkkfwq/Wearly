@@ -15,7 +15,21 @@
     </view>
 
     <EmptyState v-if="loadFailed" class="body" text="衣橱加载失败。" action="重试" @action="load" />
-    <SkeletonGrid v-else-if="items === null" class="body" :columns="columns" :count="columns === 3 ? 9 : 6" />
+    <template v-else-if="items === null">
+      <view class="meta-bar meta-bar-skeleton" aria-hidden="true">
+        <view class="skel-meta-count" />
+        <view class="meta-controls">
+          <view class="skel-meta-pill" />
+          <view class="skel-density-pill" />
+        </view>
+      </view>
+      <SkeletonGrid
+        class="body"
+        :columns="columns"
+        :count="columns === 3 ? 9 : 6"
+        :show-labels="columns === 2"
+      />
+    </template>
 
     <EmptyState
       v-else-if="items.length === 0"
@@ -86,14 +100,32 @@
         @action="onAdd"
       />
 
-      <ItemGrid
-        v-else
-        class="body"
-        :items="visibleItems"
-        :columns="columns"
-        :show-labels="columns === 2"
-        @select="onSelect"
-      />
+      <template v-else>
+        <ItemGrid
+          class="grid-body"
+          :items="renderedItems"
+          :columns="columns"
+          :show-labels="columns === 2"
+          :eager-count="columns === 3 ? 9 : 6"
+          @select="onSelect"
+        />
+        <ProgressiveSentinel
+          v-if="visibleItems.length"
+          ref="sentinelRef"
+          :has-more="hasMore"
+          :manual-fallback="manualFallback"
+          bottom-clearance
+          @load-more="loadMore"
+        >
+          <SkeletonGrid
+            :class="columns === 2 ? 'more-skeleton-2' : 'more-skeleton-3'"
+            :columns="columns"
+            :count="moreSkeletonCount"
+            :show-labels="columns === 2"
+            aria-hidden="true"
+          />
+        </ProgressiveSentinel>
+      </template>
     </template>
 
     <TabCenterAction v-show="!tagPopupOpen" label="录入单品" @click="onAdd" />
@@ -119,6 +151,7 @@ import { onShow } from '@dcloudio/uni-app'
 import ActiveTagStrip from '@/components/ActiveTagStrip.vue'
 import CategoryTabs, { type CategoryFilter } from '@/components/CategoryTabs.vue'
 import ItemGrid from '@/components/ItemGrid.vue'
+import ProgressiveSentinel from '@/components/ProgressiveSentinel.vue'
 import SkeletonGrid from '@/components/SkeletonGrid.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import TabCenterAction from '@/components/TabCenterAction.vue'
@@ -129,8 +162,10 @@ import { listItems } from '@/api/items'
 import { listTags } from '@/api/tags'
 import { CATEGORIES, categoryLabel } from '@/domain/categories'
 import { formatEditorialDate } from '@/domain/dateLabel'
+import { remainingBatchPreviewCount } from '@/domain/progressiveList'
 import { matchesAllTags } from '@/domain/tags'
 import { useCutoutPolling } from '@/domain/useCutoutPolling'
+import { useProgressiveList } from '@/domain/useProgressiveList'
 import type { Item, Tag } from '@/domain/types'
 
 const filter = ref<CategoryFilter>('all')
@@ -165,6 +200,24 @@ const activeFilterLabel = computed(() =>
   filter.value === 'all' ? '全部单品' : categoryLabel(filter.value)
 )
 const todayLabel = ref(formatEditorialDate())
+
+const batchSize = computed(() => (columns.value === 3 ? 18 : 12))
+const {
+  visibleItems: renderedItems,
+  visibleCount: renderedCount,
+  hasMore,
+  manualFallback,
+  sentinelRef,
+  loadMore,
+} = useProgressiveList({
+  items: visibleItems,
+  initialSize: batchSize,
+  stepSize: batchSize,
+  resetKey: computed(() => `${filter.value}|${columns.value}|${selectedTagIds.value.join(',')}`),
+})
+const moreSkeletonCount = computed(() =>
+  remainingBatchPreviewCount(visibleItems.value.length, renderedCount.value, columns.value),
+)
 
 function countMatchingItems(draftIds: string[]) {
   const all = items.value ?? []
@@ -315,5 +368,38 @@ function onAdd() {
 
 .body {
   padding: 2px 0 var(--sp-8);
+}
+
+.grid-body {
+  padding: 2px 0 0;
+}
+
+.skel-meta-count {
+  width: 96px;
+  height: 18px;
+  border-radius: var(--r-pill);
+  background: var(--canvas-2);
+}
+
+.skel-meta-pill {
+  width: 64px;
+  height: 32px;
+  border-radius: var(--r-pill);
+  background: var(--canvas);
+}
+
+.skel-density-pill {
+  width: 68px;
+  height: 34px;
+  border-radius: var(--r-pill);
+  background: var(--canvas);
+}
+
+.more-skeleton-3 {
+  margin-top: 10px;
+}
+
+.more-skeleton-2 {
+  margin-top: 16px;
 }
 </style>

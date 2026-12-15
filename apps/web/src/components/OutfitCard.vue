@@ -7,7 +7,7 @@
       @click="emit('select')"
     >
       <view class="puzzle-area">
-        <OutfitPuzzle :items="items" dense />
+        <OutfitPuzzle :items="items" dense :eager="eager" />
       </view>
     </component>
 
@@ -41,10 +41,12 @@ withDefaults(defineProps<{
   items: Item[]
   favorite?: boolean
   canFavorite?: boolean
+  eager?: boolean
   ariaLabel?: string
 }>(), {
   favorite: false,
   canFavorite: false,
+  eager: false,
 })
 
 const emit = defineEmits<{ select: []; 'toggle-favorite': [] }>()

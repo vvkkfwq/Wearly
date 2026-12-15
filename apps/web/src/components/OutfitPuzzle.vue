@@ -1,5 +1,11 @@
 <template>
   <view class="puzzle-viewport">
+    <view
+      v-if="shimmerActive"
+      class="shimmer-overlay puzzle-shimmer"
+      :class="{ done: allSettled }"
+      aria-hidden="true"
+    />
     <view class="puzzle-stage">
       <view
         v-for="piece in pieces"
@@ -13,7 +19,13 @@
           zIndex: piece.zIndex,
         }"
       >
-        <GarmentImage :item="piece.item" :align="piece.align" :depth="piece.depth" />
+        <GarmentImage
+          :item="piece.item"
+          :align="piece.align"
+          :depth="piece.depth"
+          :eager="eager"
+          @settled="onItemSettled"
+        />
         <text v-if="piece.hidden > 0" class="more">+{{ piece.hidden }}</text>
       </view>
     </view>
@@ -23,16 +35,28 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { layoutOutfit } from '@/domain/puzzleLayout'
-import GarmentImage from './GarmentImage.vue'
+import { useItemImageLoading } from '@/domain/useImageLoading'
 import type { Item } from '@/domain/types'
+import GarmentImage from './GarmentImage.vue'
 
-const props = defineProps<{ items: Item[]; dense?: boolean }>()
+const props = withDefaults(defineProps<{
+  items: Item[]
+  dense?: boolean
+  eager?: boolean
+}>(), {
+  dense: false,
+  eager: false,
+})
 
 const pieces = computed(() => layoutOutfit(props.items, { dense: props.dense }))
+const { allSettled, shimmerActive, onItemSettled } = useItemImageLoading(() =>
+  pieces.value.map((piece) => piece.item),
+)
 </script>
 
 <style lang="scss" scoped>
 .puzzle-viewport {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -42,9 +66,14 @@ const pieces = computed(() => layoutOutfit(props.items, { dense: props.dense }))
   isolation: isolate;
 }
 
+.puzzle-shimmer {
+  z-index: 1;
+}
+
 /* 在任意尺寸容器内居中锁定 4:5 虚拟画板，保证列表、详情与编辑画布比例一致 */
 .puzzle-stage {
   position: relative;
+  z-index: 2;
   width: min(100cqw, calc(100cqh * 4 / 5));
   height: min(100cqh, calc(100cqw * 5 / 4));
 }

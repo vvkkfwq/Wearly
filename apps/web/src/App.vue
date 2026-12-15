@@ -1,10 +1,12 @@
 <script lang="ts">
 import { setUnauthorizedHandler } from '@/api/http'
+import { clearLoadedUris } from '@/domain/imageLoadCache'
 
 let redirectingToLogin = false
 
 function redirectToLogin() {
   if (redirectingToLogin) return
+  clearLoadedUris()
   const pages = getCurrentPages()
   const current = pages[pages.length - 1]?.route
   if (current === 'pages/login/index') return
@@ -92,6 +94,48 @@ page {
 .garment-surface {
   background-color: var(--canvas);
   background-image: radial-gradient(circle at 50% 32%, #F7F6F2 0%, #EFECE6 100%);
+}
+
+/* 统一暖石膏微扫光加载层，供骨架屏与卡片图片加载复用 */
+.shimmer-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 0.22s ease;
+}
+
+.shimmer-overlay.done {
+  opacity: 0;
+}
+
+.shimmer-overlay::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    rgba(255, 255, 255, 0) 28%,
+    rgba(255, 255, 255, 0.58) 50%,
+    rgba(255, 255, 255, 0) 72%
+  );
+  animation: wearly-shimmer-sweep 1.45s linear infinite;
+}
+
+.shimmer-overlay.done::after {
+  animation: none;
+}
+
+@keyframes wearly-shimmer-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmer-overlay::after {
+    animation: none;
+  }
 }
 
 .catalog-page {

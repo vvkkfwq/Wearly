@@ -350,6 +350,7 @@ export function registerAuth(
 
   app.post('/api/auth/logout', (_req, res) => {
     clearSessionCookie(res, secureCookies)
+    res.set('Clear-Site-Data', '"cache"')
     res.sendStatus(204)
   })
 

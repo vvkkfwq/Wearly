@@ -1,11 +1,19 @@
 <template>
-  <view class="grid">
-    <view v-for="n in count" :key="n" class="skel" />
+  <view class="grid" :class="{ compact }">
+    <view v-for="n in count" :key="n" class="skel garment-surface">
+      <view class="shimmer-overlay" aria-hidden="true" />
+    </view>
   </view>
 </template>
 
 <script setup lang="ts">
-withDefaults(defineProps<{ count?: number }>(), { count: 6 })
+withDefaults(defineProps<{
+  count?: number
+  compact?: boolean
+}>(), {
+  count: 6,
+  compact: false,
+})
 </script>
 
 <style lang="scss" scoped>
@@ -13,32 +21,20 @@ withDefaults(defineProps<{ count?: number }>(), { count: 6 })
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 14px 12px;
-  padding-block: 48px var(--sp-8);
+  padding-block: 54px var(--sp-8);
+}
+
+.grid.compact {
+  padding-block: 0;
 }
 
 .skel {
   aspect-ratio: var(--outfit-card-ratio);
   min-width: 0;
+  border: 1px solid var(--line);
   border-radius: var(--r-card);
   background: var(--canvas);
   position: relative;
   overflow: hidden;
-
-  &::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.65) 50%, transparent 70%);
-    animation: sweep 1.4s linear infinite;
-  }
-}
-
-@keyframes sweep {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(100%); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .skel::after { animation: none; }
 }
 </style>

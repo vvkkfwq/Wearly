@@ -9,9 +9,15 @@
     />
 
     <template v-if="item">
-      <view class="hero" :class="{ 'garment-surface': item.cutoutUri }">
+      <view class="hero garment-surface">
+        <view
+          v-if="heroShimmerActive"
+          class="shimmer-overlay hero-shimmer"
+          :class="{ done: heroSettled }"
+          aria-hidden="true"
+        />
         <view class="hero-pad">
-          <GarmentImage :item="item" />
+          <GarmentImage :item="item" eager @settled="onItemSettled" />
         </view>
         <CutoutProgress v-if="showProgress" :label="progressLabel" />
         <view v-if="item.archived" class="archived-pill">已移出衣橱</view>
@@ -136,20 +142,44 @@
           <text class="section-count">{{ usedInRows.length }} 套</text>
         </view>
 
-        <view v-if="usedInRows.length" class="linked-grid">
-          <OutfitCard
-            v-for="row in usedInRows"
-            :key="row.outfit.id"
-            :items="row.items"
-            :favorite="row.outfit.favorite"
-            @select="openOutfit(row.outfit.id)"
-          />
-        </view>
+        <template v-if="usedInRows.length">
+          <view class="linked-grid">
+            <OutfitCard
+              v-for="(row, index) in renderedUsedInRows"
+              :key="row.outfit.id"
+              :items="row.items"
+              :favorite="row.outfit.favorite"
+              :eager="index < 4"
+              @select="openOutfit(row.outfit.id)"
+            />
+          </view>
+          <ProgressiveSentinel
+            ref="linkedSentinelRef"
+            :has-more="hasMoreUsedIn"
+            :manual-fallback="manualFallback"
+            @load-more="loadMoreUsedIn"
+          >
+            <SkeletonCards class="more-linked" :count="moreLinkedCount" compact aria-hidden="true" />
+          </ProgressiveSentinel>
+        </template>
         <view v-else class="linked-empty">
           <text class="t-label">还没有包含这件单品的搭配</text>
         </view>
       </section>
     </template>
+
+    <view v-else class="detail-skeleton" aria-hidden="true">
+      <view class="hero garment-surface">
+        <view class="shimmer-overlay" />
+      </view>
+      <view class="skel-actions">
+        <view class="skel-btn primary" />
+        <view class="skel-btn secondary" />
+      </view>
+      <view class="skel-info-card">
+        <view class="shimmer-overlay" />
+      </view>
+    </view>
 
     <CatalogPopup
       v-model:open="popupOpen"
@@ -226,13 +256,18 @@ import {
   type DetailWorkState,
 } from '@/domain/detailWork'
 import { createBrowserLeaveGuardEnv, createLeaveGuard, getDetailLeavePrompt } from '@/domain/leaveGuard'
+import { remainingBatchPreviewCount } from '@/domain/progressiveList'
 import { resolveTags } from '@/domain/tags'
 import { useCutoutPolling } from '@/domain/useCutoutPolling'
+import { useItemImageLoading } from '@/domain/useImageLoading'
+import { useProgressiveList } from '@/domain/useProgressiveList'
 import CatalogPopup from '@/components/CatalogPopup.vue'
 import CatalogPageHeader from '@/components/CatalogPageHeader.vue'
 import CutoutProgress from '@/components/CutoutProgress.vue'
 import GarmentImage from '@/components/GarmentImage.vue'
 import OutfitCard from '@/components/OutfitCard.vue'
+import ProgressiveSentinel from '@/components/ProgressiveSentinel.vue'
+import SkeletonCards from '@/components/SkeletonCards.vue'
 import TagPickerPopup from '@/components/TagPickerPopup.vue'
 import type { Category, Item, Outfit, Tag, WardrobeSettings } from '@/domain/types'
 
@@ -317,6 +352,28 @@ const usedInRows = computed(() =>
       .map((itemId) => itemsById.value.get(itemId))
       .filter((entry): entry is Item => Boolean(entry)),
   }))
+)
+
+const {
+  allSettled: heroSettled,
+  shimmerActive: heroShimmerActive,
+  onItemSettled,
+} = useItemImageLoading(() => (item.value ? [item.value] : []))
+
+const {
+  visibleItems: renderedUsedInRows,
+  visibleCount: renderedUsedInCount,
+  hasMore: hasMoreUsedIn,
+  manualFallback,
+  sentinelRef: linkedSentinelRef,
+  loadMore: loadMoreUsedIn,
+} = useProgressiveList({
+  items: usedInRows,
+  initialSize: 8,
+  stepSize: 8,
+})
+const moreLinkedCount = computed(() =>
+  remainingBatchPreviewCount(usedInRows.value.length, renderedUsedInCount.value, 2),
 )
 
 const archiveMessage = computed(() => usedIn.value.length
@@ -690,12 +747,18 @@ async function archive() {
 .hero-pad {
   position: absolute;
   inset: 9%;
+  z-index: 1;
+}
+
+.hero-shimmer {
+  z-index: 0;
 }
 
 .archived-pill {
   position: absolute;
   left: 14px;
   bottom: 14px;
+  z-index: 3;
   padding: 5px 12px;
   border-radius: var(--r-pill);
   background: rgba(24, 24, 27, 0.76);
@@ -987,5 +1050,40 @@ async function archive() {
   border: 1px dashed var(--line-strong);
   border-radius: 18px;
   text-align: center;
+}
+
+.more-linked {
+  margin-top: 12px;
+}
+
+.skel-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: var(--sp-4);
+}
+
+.skel-btn {
+  height: 48px;
+  border-radius: var(--r-pill);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+}
+
+.skel-btn.primary {
+  flex: 1.35;
+}
+
+.skel-btn.secondary {
+  flex: 1;
+}
+
+.skel-info-card {
+  position: relative;
+  height: 105px;
+  margin-top: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--canvas);
+  overflow: hidden;
 }
 </style>

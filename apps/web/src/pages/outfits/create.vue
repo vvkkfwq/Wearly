@@ -115,13 +115,23 @@
       <text v-else-if="!pickerItems.length" class="t-label picker-message">
         {{ pickerTagIds.length ? '当前筛选下还没有单品' : '这个品类还没有单品' }}
       </text>
-      <ItemGrid
-        v-else
-        :items="pickerItems"
-        :selected-ids="selectedIds"
-        :columns="3"
-        @select="onToggle"
-      />
+      <template v-else>
+        <ItemGrid
+          :items="renderedPickerItems"
+          :selected-ids="selectedIds"
+          :columns="3"
+          :eager-count="9"
+          @select="onToggle"
+        />
+        <ProgressiveSentinel
+          ref="sentinelRef"
+          :has-more="hasMore"
+          :manual-fallback="manualFallback"
+          @load-more="loadMore"
+        >
+          <SkeletonGrid class="more-skeleton" :columns="3" :count="moreSkeletonCount" aria-hidden="true" />
+        </ProgressiveSentinel>
+      </template>
     </section>
 
     <aside class="dock">
@@ -203,6 +213,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import GarmentImage from '@/components/GarmentImage.vue'
 import ItemGrid from '@/components/ItemGrid.vue'
 import OutfitPuzzle from '@/components/OutfitPuzzle.vue'
+import ProgressiveSentinel from '@/components/ProgressiveSentinel.vue'
 import SkeletonGrid from '@/components/SkeletonGrid.vue'
 import TagFilterButton from '@/components/TagFilterButton.vue'
 import TagFilterPopup from '@/components/TagFilterPopup.vue'
@@ -213,6 +224,7 @@ import { createOutfit, deleteOutfit, getOutfit, type OutfitPatch, updateOutfit }
 import { listTags } from '@/api/tags'
 import { CATEGORIES, categoryLabel } from '@/domain/categories'
 import { toggleSelection } from '@/domain/outfitSelection'
+import { remainingBatchPreviewCount } from '@/domain/progressiveList'
 import {
   matchesAllTags,
   MAX_ENTITY_TAGS,
@@ -220,6 +232,7 @@ import {
   resolveTags,
   sameTagIdSet,
 } from '@/domain/tags'
+import { useProgressiveList } from '@/domain/useProgressiveList'
 import type { Item, Tag } from '@/domain/types'
 
 const filter = ref<CategoryFilter>('all')
@@ -329,6 +342,23 @@ const pickerItems = computed(() => {
   }
   return [...matchingSelected, ...available.filter((item) => !selectedIds.value.includes(item.id))]
 })
+
+const {
+  visibleItems: renderedPickerItems,
+  visibleCount: renderedPickerCount,
+  hasMore,
+  manualFallback,
+  sentinelRef,
+  loadMore,
+} = useProgressiveList({
+  items: pickerItems,
+  initialSize: 18,
+  stepSize: 18,
+  resetKey: computed(() => `${filter.value}|${pickerTagIds.value.join(',')}`),
+})
+const moreSkeletonCount = computed(() =>
+  remainingBatchPreviewCount(pickerItems.value.length, renderedPickerCount.value, 3),
+)
 
 function countMatchingPickerItems(draftIds: string[]) {
   const available = (allItems.value ?? []).filter((item) =>
@@ -734,6 +764,10 @@ async function onSave() {
   display: block;
   padding: var(--sp-6) 0;
   text-align: center;
+}
+
+.more-skeleton {
+  margin-top: 10px;
 }
 
 .dock {

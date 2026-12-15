@@ -30,7 +30,7 @@
 
     <template v-else-if="outfit">
       <view class="stage garment-surface">
-        <OutfitPuzzle :items="items" />
+        <OutfitPuzzle :items="items" eager />
       </view>
 
       <section class="tags-section">
@@ -63,13 +63,26 @@
         <view class="pieces-grid">
           <component
             :is="'button'"
-            v-for="item in items"
+            v-for="(item, index) in items"
             :key="item.id"
             class="piece-card"
             @click="openItem(item.id)"
           >
             <view class="piece-thumb garment-surface">
-              <GarmentImage :item="item" />
+              <view
+                v-if="shimmerKeys.has(imageKey(item))"
+                class="shimmer-overlay thumb-shimmer"
+                :class="{ done: settledKeys.has(imageKey(item)) }"
+                aria-hidden="true"
+              />
+              <view class="piece-pad">
+                <GarmentImage
+                  :item="item"
+                  :eager="index < 6"
+                  shadow="compact"
+                  @settled="onItemSettled"
+                />
+              </view>
               <text v-if="item.archived" class="archived-tag">已移出</text>
             </view>
             <text class="piece-label">{{ categoryLabel(item.category) }}</text>
@@ -101,6 +114,23 @@
         </view>
       </aside>
     </template>
+
+    <view v-else class="detail-skeleton" aria-hidden="true">
+      <view class="stage garment-surface">
+        <view class="shimmer-overlay" />
+      </view>
+      <view class="skel-tags">
+        <view class="shimmer-overlay" />
+      </view>
+      <view class="pieces-grid skel-pieces-grid">
+        <view v-for="n in 6" :key="n" class="piece-card">
+          <view class="piece-thumb garment-surface">
+            <view class="shimmer-overlay" />
+          </view>
+          <view class="skel-piece-label" />
+        </view>
+      </view>
+    </view>
 
     <CatalogPopup
       v-model:open="popupOpen"
@@ -156,7 +186,9 @@ import { listItems } from '@/api/items'
 import { deleteOutfit, getOutfit, updateOutfit } from '@/api/outfits'
 import { listTags } from '@/api/tags'
 import { categoryLabel } from '@/domain/categories'
+import { imageKey } from '@/domain/imageLoadCache'
 import { recommendTagIdsFromItems, resolveTags } from '@/domain/tags'
+import { useItemImageLoading } from '@/domain/useImageLoading'
 import type { Item, Outfit, Tag } from '@/domain/types'
 
 const id = ref('')
@@ -176,6 +208,8 @@ const toggling = ref(false)
 const tagsById = computed(() => new Map(tags.value.map((tag) => [tag.id, tag])))
 const outfitTags = computed(() => resolveTags(outfit.value?.tagIds, tagsById.value))
 const recommendedTagIds = computed(() => recommendTagIdsFromItems(items.value, tags.value))
+
+const { settledKeys, shimmerKeys, onItemSettled } = useItemImageLoading(() => items.value)
 
 onLoad((query) => {
   id.value = (query?.id as string) ?? ''
@@ -504,23 +538,55 @@ async function removeOutfit() {
   position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
-  padding: 10%;
   border: 1px solid var(--line);
   border-radius: var(--r-tile);
   overflow: hidden;
   transition: transform 0.18s var(--ease-out);
 }
 
+.thumb-shimmer {
+  z-index: 1;
+}
+
+.piece-pad {
+  position: absolute;
+  inset: 9%;
+  z-index: 2;
+}
+
 .archived-tag {
   position: absolute;
   left: 6px;
   bottom: 6px;
+  z-index: 3;
   padding: 2px 6px;
   border-radius: var(--r-pill);
   background: rgba(24, 24, 27, 0.7);
   color: var(--on-brand);
-  font-size: 10px;
+  font-size: var(--fs-tab);
   line-height: 1.3;
+}
+
+.skel-tags {
+  position: relative;
+  min-height: 52px;
+  margin-top: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--canvas);
+  overflow: hidden;
+}
+
+.skel-pieces-grid {
+  margin-top: var(--sp-5);
+}
+
+.skel-piece-label {
+  height: 15px;
+  width: 48%;
+  margin: 0 2px;
+  border-radius: var(--r-pill);
+  background: var(--canvas-2);
 }
 
 .piece-label {

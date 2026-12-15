@@ -19,6 +19,7 @@ withDefaults(defineProps<{ label?: string }>(), {
 .cutout-progress {
   position: absolute;
   inset: 0;
+  z-index: 2;
   overflow: hidden;
   border-radius: inherit;
   pointer-events: none;

@@ -1,11 +1,24 @@
 <template>
   <view class="grid" :class="`cols-${columns}`">
-    <view v-for="n in count" :key="n" class="skel" />
+    <view v-for="n in count" :key="n" class="skel-item">
+      <view class="skel garment-surface">
+        <view class="shimmer-overlay" aria-hidden="true" />
+      </view>
+      <view v-if="showLabels" class="skel-caption" />
+    </view>
   </view>
 </template>
 
 <script setup lang="ts">
-withDefaults(defineProps<{ count?: number; columns?: 2 | 3 }>(), { count: 9, columns: 3 })
+withDefaults(defineProps<{
+  count?: number
+  columns?: 2 | 3
+  showLabels?: boolean
+}>(), {
+  count: 9,
+  columns: 3,
+  showLabels: false,
+})
 </script>
 
 <style lang="scss" scoped>
@@ -16,28 +29,25 @@ withDefaults(defineProps<{ count?: number; columns?: 2 | 3 }>(), { count: 9, col
 
 .cols-2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 12px;
+  gap: 16px 12px;
 }
 
 .cols-3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+.skel-item {
+  min-width: 0;
+}
+
 .skel {
   aspect-ratio: 1 / 1;
   min-width: 0;
+  border: 1px solid var(--line);
   border-radius: var(--r-tile);
   background: var(--canvas);
   position: relative;
   overflow: hidden;
-
-  &::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.65) 50%, transparent 70%);
-    animation: sweep 1.4s linear infinite;
-  }
 }
 
 .cols-2 .skel {
@@ -45,12 +55,11 @@ withDefaults(defineProps<{ count?: number; columns?: 2 | 3 }>(), { count: 9, col
   border-radius: var(--r-card);
 }
 
-@keyframes sweep {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(100%); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .skel::after { animation: none; }
+.skel-caption {
+  height: 17px;
+  width: 42%;
+  margin: 6px 3px 0;
+  border-radius: var(--r-pill);
+  background: var(--canvas-2);
 }
 </style>

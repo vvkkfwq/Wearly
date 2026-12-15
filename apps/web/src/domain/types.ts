@@ -79,6 +79,6 @@ export interface Outfit {
 }
 
 /** 渲染单品时一律用这个，去背景未完成或失败时回落到原图 */
-export function displayUri(item: Item): string {
+export function displayUri(item: Pick<Item, 'originalUri' | 'cutoutUri'>): string {
   return item.cutoutUri ?? item.originalUri
 }

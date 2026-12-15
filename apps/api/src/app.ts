@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -83,6 +83,23 @@ const validatePhoto: RequestHandler = (req, res, next) => {
 
 function isCategory(value: unknown): value is Category {
   return typeof value === 'string' && VALID_CATEGORIES.has(value as Category)
+}
+
+function matchesIfNoneMatch(header: string | undefined, etag: string): boolean {
+  if (!header) return false
+  const trimmed = header.trim()
+  if (trimmed === '*') return true
+  const bare = etag.replace(/^W\//, '')
+  return trimmed.split(',').some((candidate) => candidate.trim().replace(/^W\//, '') === bare)
+}
+
+function matchesIfMatch(header: string | undefined, etag: string | null): boolean {
+  if (header === undefined) return true
+  return header.split(',').some((candidate) => {
+    const token = candidate.trim()
+    if (token === '*') return true
+    return Boolean(etag && !token.startsWith('W/') && token === etag)
+  })
 }
 
 function parseNewTagNames(raw: unknown): Array<{ name: string; norm: string }> | null {
@@ -212,6 +229,7 @@ export function createApp(
   }
 
   app.disable('x-powered-by')
+  app.disable('etag')
   app.get('/health', (_req, res) => res.json({ status: 'ready' }))
   app.use('/api', (req, res, next) => {
     res.set('X-Content-Type-Options', 'nosniff')
@@ -296,12 +314,48 @@ export function createApp(
     res.json(itemResponse(item))
   })
 
-  app.get('/api/items/:id/:variant', (req, res) => {
+  app.get('/api/items/:id/:variant', async (req, res, next) => {
     const item = findItem.get(LOCAL_WARDROBE_ID, req.params.id)
     const key = req.params.variant === 'photo' ? item?.original_key
       : req.params.variant === 'cutout' ? item?.cutout_key : null
     if (typeof key !== 'string') return res.status(404).json({ error: 'photo_not_found' })
-    res.sendFile(key, { root: imageDirectory, cacheControl: false })
+
+    try {
+      const info = await stat(join(imageDirectory, key))
+      if (!info.isFile()) return res.status(404).json({ error: 'photo_not_found' })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return res.status(404).json({ error: 'photo_not_found' })
+      }
+      next(error)
+      return
+    }
+
+    const versionMatched = req.query.v === key
+    const etag = versionMatched ? `"${key}"` : null
+    if (!matchesIfMatch(req.get('If-Match'), etag)) {
+      res.status(412).json({ error: 'precondition_failed' })
+      return
+    }
+
+    if (versionMatched && etag) {
+      res.set('Cache-Control', 'private, no-cache')
+      res.set('ETag', etag)
+      if (matchesIfNoneMatch(req.get('If-None-Match'), etag)) {
+        res.status(304).end()
+        return
+      }
+    }
+
+    // 清除已由上方鉴权与版本校验逻辑接管的条件请求头，避免底层 send 对无版本请求误回 304，同时保留 Range/HEAD 流式能力。
+    delete req.headers['if-match']
+    delete req.headers['if-none-match']
+    delete req.headers['if-modified-since']
+    delete req.headers['if-unmodified-since']
+
+    res.sendFile(key, { root: imageDirectory, cacheControl: false, lastModified: false }, (error) => {
+      if (error) next(error)
+    })
   })
 
   app.post('/api/cutout-preview', parseUpload, validatePhoto, async (req, res) => {
@@ -629,6 +683,8 @@ export function createApp(
       next(error)
       return
     }
+    res.set('Cache-Control', 'no-store')
+    res.removeHeader('ETag')
     if (error instanceof multer.MulterError) {
       const tooLarge = error.code === 'LIMIT_FILE_SIZE'
       res.status(tooLarge ? 413 : 400).json({ error: tooLarge ? 'photo_too_large' : 'invalid_upload' })
@@ -636,6 +692,10 @@ export function createApp(
     }
     if (error.status === 404) {
       res.status(404).json({ error: 'photo_not_found' })
+      return
+    }
+    if (error.status === 412) {
+      res.status(412).json({ error: 'precondition_failed' })
       return
     }
     if (error.status === 400 || error.status === 413) {

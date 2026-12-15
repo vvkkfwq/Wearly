@@ -17,8 +17,19 @@
       @click="emit('select', item)"
     >
       <view class="image-tile garment-surface">
+        <view
+          v-if="shimmerKeys.has(imageKey(item))"
+          class="shimmer-overlay tile-shimmer"
+          :class="{ done: settledKeys.has(imageKey(item)) }"
+          aria-hidden="true"
+        />
         <view class="image-pad">
-          <GarmentImage :item="item" />
+          <GarmentImage
+            :item="item"
+            :eager="index < resolvedEagerCount"
+            :shadow="resolvedColumns === 3 ? 'compact' : 'default'"
+            @settled="onItemSettled"
+          />
         </view>
         <view v-if="isPicker && isPicked(item.id)" class="check-badge" aria-hidden="true">
           <image class="check-icon" src="/static/check.svg" mode="aspectFit" />
@@ -35,14 +46,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { categoryLabel } from '@/domain/categories'
-import GarmentImage from './GarmentImage.vue'
+import { imageKey } from '@/domain/imageLoadCache'
+import { useItemImageLoading } from '@/domain/useImageLoading'
 import type { Item } from '@/domain/types'
+import GarmentImage from './GarmentImage.vue'
 
 const props = withDefaults(defineProps<{
   items: Item[]
   selectedIds?: string[]
   columns?: 2 | 3
   showLabels?: boolean
+  eagerCount?: number
 }>(), {
   showLabels: false,
 })
@@ -50,10 +64,14 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ select: [Item] }>()
 
 const isPicker = computed(() => props.selectedIds !== undefined)
-const resolvedColumns = computed(() => props.columns ?? (isPicker.value ? 3 : 3))
+const resolvedColumns = computed(() => props.columns ?? 3)
+const resolvedEagerCount = computed(() => props.eagerCount ?? (resolvedColumns.value === 3 ? 9 : 6))
+const selectedIdSet = computed(() => new Set(props.selectedIds ?? []))
+
+const { settledKeys, shimmerKeys, onItemSettled } = useItemImageLoading(() => props.items)
 
 function isPicked(id: string) {
-  return props.selectedIds?.includes(id) ?? false
+  return selectedIdSet.value.has(id)
 }
 </script>
 
@@ -103,9 +121,14 @@ function isPicked(id: string) {
   border-radius: var(--r-card);
 }
 
+.tile-shimmer {
+  z-index: 1;
+}
+
 .image-pad {
   position: absolute;
   inset: 9%;
+  z-index: 2;
 }
 
 .caption {
@@ -122,11 +145,12 @@ function isPicked(id: string) {
   position: absolute;
   left: 6px;
   bottom: 6px;
+  z-index: 3;
   padding: 2px 7px;
   border-radius: var(--r-pill);
   background: rgba(24, 24, 27, 0.72);
   color: var(--on-brand);
-  font-size: 10px;
+  font-size: var(--fs-tab);
   font-weight: 500;
   line-height: 1.35;
 }
@@ -135,10 +159,12 @@ function isPicked(id: string) {
   position: absolute;
   top: 7px;
   right: 7px;
+  z-index: 3;
   display: grid;
   place-items: center;
   width: 22px;
   height: 22px;
+  border: 1.5px solid var(--bg);
   border-radius: var(--r-pill);
   background: var(--brand);
   box-shadow: var(--shadow-xs);

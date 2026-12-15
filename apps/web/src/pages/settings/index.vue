@@ -117,6 +117,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import { getSession, logout, type AuthSession } from '@/api/auth'
 import { ApiError, isUnauthorizedError } from '@/api/http'
 import { getSettings, updateSettings } from '@/api/settings'
+import { clearLoadedUris } from '@/domain/imageLoadCache'
 import { effectiveAiRecognizeDefault, effectiveAiStudioDefault, type WardrobeSettings } from '@/domain/types'
 
 const settings = ref<WardrobeSettings | null>(null)
@@ -220,6 +221,7 @@ async function onLogout() {
   loggingOut.value = true
   try {
     await logout()
+    clearLoadedUris()
     confirmLogoutOpen.value = false
     uni.reLaunch({ url: '/pages/login/index' })
   } catch (error) {

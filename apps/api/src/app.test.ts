@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { createServer, request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -143,16 +143,108 @@ test('单品、照片和搭配编辑跨重启保留，归档引用和衣橱边�
   const second = await start()
   try {
     assert.deepEqual(await (await fetch(second.rootUrl + '/api/items?category=outer')).json(), [])
-    assert.deepEqual(await (await fetch(second.rootUrl + '/api/items?category=outer&includeArchived=true')).json(), [item])
+    const itemsRes = await fetch(second.rootUrl + '/api/items?category=outer&includeArchived=true')
+    assert.equal(itemsRes.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(await itemsRes.json(), [item])
     assert.deepEqual(await (await fetch(second.rootUrl + '/api/items?category=shoes')).json(), [])
     assert.deepEqual(await (await fetch(second.rootUrl + `/api/items/${item.id}`)).json(), item)
     const photo = await fetch(second.rootUrl + item.originalUri)
     assert.equal(photo.headers.get('content-type'), 'image/jpeg')
+    assert.equal(photo.headers.get('cache-control'), 'private, no-cache')
+    const photoEtag = photo.headers.get('etag')
+    assert.ok(photoEtag)
     assert.deepEqual(Buffer.from(await photo.arrayBuffer()), jpeg)
+    const photoWithoutVersion = await rawRequest(`${second.rootUrl}/api/items/${item.id}/photo`, 'GET', {
+      'If-None-Match': '*',
+    })
+    assert.equal(photoWithoutVersion.status, 200)
+    assert.equal(photoWithoutVersion.headers['cache-control'], 'no-store')
+    assert.equal(photoWithoutVersion.headers['etag'], undefined)
+    assert.deepEqual(photoWithoutVersion.buffer, jpeg)
+
+    const photoStaleVersion = await rawRequest(`${second.rootUrl}/api/items/${item.id}/photo?v=stale.jpg`, 'GET', {
+      'If-None-Match': '*',
+    })
+    assert.equal(photoStaleVersion.status, 200)
+    assert.equal(photoStaleVersion.headers['cache-control'], 'no-store')
+    assert.equal(photoStaleVersion.headers['etag'], undefined)
+    assert.deepEqual(photoStaleVersion.buffer, jpeg)
+
+    // 支持字节 Range 分段读取（206）与 HEAD 元信息检查
+    const partialPhoto = await rawRequest(second.rootUrl + item.originalUri, 'GET', {
+      Range: 'bytes=0-7',
+    })
+    assert.equal(partialPhoto.status, 206)
+    assert.match(String(partialPhoto.headers['content-range']), new RegExp(`^bytes 0-7/${jpeg.length}$`))
+    assert.equal(partialPhoto.headers['content-length'], '8')
+    assert.deepEqual(partialPhoto.buffer, jpeg.subarray(0, 8))
+
     assert.ok(item.cutoutUri)
     const cutoutPhoto = await fetch(second.rootUrl + item.cutoutUri)
     assert.equal(cutoutPhoto.headers.get('content-type'), 'image/webp')
+    assert.equal(cutoutPhoto.headers.get('cache-control'), 'private, no-cache')
+    const cutoutEtag = cutoutPhoto.headers.get('etag')
+    assert.ok(cutoutEtag)
     assert.deepEqual(Buffer.from(await cutoutPhoto.arrayBuffer()), webp)
+    const cutoutNotModified = await fetch(second.rootUrl + item.cutoutUri, {
+      headers: { 'If-None-Match': cutoutEtag },
+    })
+    assert.equal(cutoutNotModified.status, 304)
+    assert.equal(cutoutNotModified.headers.get('cache-control'), 'private, no-cache')
+    assert.equal(await cutoutNotModified.text(), '')
+
+    const headCutout = await rawRequest(second.rootUrl + item.cutoutUri, 'HEAD', {})
+    assert.equal(headCutout.status, 200)
+    assert.equal(headCutout.headers['cache-control'], 'private, no-cache')
+    assert.equal(headCutout.headers['etag'], cutoutEtag)
+    assert.equal(headCutout.headers['content-length'], String(webp.length))
+    assert.equal(headCutout.buffer.length, 0)
+
+    // If-Match 前置条件优先于 If-None-Match，不匹配或弱 ETag 返回 412 且不带缓存头
+    const cutoutUrl = second.rootUrl + item.cutoutUri
+    const etagHeader = String(cutoutEtag)
+    for (const badIfMatch of ['"other.webp"', `W/${etagHeader}`]) {
+      const failedPreconditionOnly = await fetch(cutoutUrl, {
+        headers: { 'If-Match': badIfMatch },
+      })
+      assert.equal(failedPreconditionOnly.status, 412)
+      assert.equal(failedPreconditionOnly.headers.get('cache-control'), 'no-store')
+      assert.equal(failedPreconditionOnly.headers.get('etag'), null)
+
+      const failedWithInm = await fetch(cutoutUrl, {
+        headers: { 'If-Match': badIfMatch, 'If-None-Match': etagHeader },
+      })
+      assert.equal(failedWithInm.status, 412)
+      assert.equal(failedWithInm.headers.get('cache-control'), 'no-store')
+      assert.equal(failedWithInm.headers.get('etag'), null)
+    }
+    const matchedIfMatch = await fetch(cutoutUrl, {
+      headers: { 'If-Match': etagHeader },
+    })
+    assert.equal(matchedIfMatch.status, 200)
+    assert.equal(matchedIfMatch.headers.get('cache-control'), 'private, no-cache')
+    const matchedStarWithInm = await fetch(cutoutUrl, {
+      headers: { 'If-Match': '*', 'If-None-Match': etagHeader },
+    })
+    assert.equal(matchedStarWithInm.status, 304)
+
+    // 底层照片暂时缺失时 404 不得带缓存头，恢复文件后同 URL 立即恢复 200
+    const cutoutKey = new URL(second.rootUrl + item.cutoutUri).searchParams.get('v')
+    assert.ok(cutoutKey)
+    const cutoutPath = join(photos, cutoutKey)
+    const backupPath = `${cutoutPath}.bak`
+    await rename(cutoutPath, backupPath)
+    try {
+      const missingRes = await fetch(second.rootUrl + item.cutoutUri)
+      assert.equal(missingRes.status, 404)
+      assert.equal(missingRes.headers.get('cache-control'), 'no-store')
+      assert.equal(missingRes.headers.get('etag'), null)
+    } finally {
+      await rename(backupPath, cutoutPath)
+    }
+    const restoredRes = await fetch(second.rootUrl + item.cutoutUri)
+    assert.equal(restoredRes.status, 200)
+    assert.deepEqual(Buffer.from(await restoredRes.arrayBuffer()), webp)
 
     const outfitUrl = second.rootUrl + '/api/outfits/' + outfit.id
     assert.deepEqual(await (await fetch(outfitUrl)).json(), outfit)
@@ -294,16 +386,20 @@ function rawRequest(
   method: string,
   headers: Record<string, string>,
   body?: string,
-): Promise<{ status: number | undefined; headers: Record<string, string | string[] | undefined>; text: string }> {
+): Promise<{ status: number | undefined; headers: Record<string, string | string[] | undefined>; text: string; buffer: Buffer }> {
   return new Promise((resolve, reject) => {
     const req = request(url, { method, headers }, (res) => {
       const chunks: Buffer[] = []
       res.on('data', (chunk: Buffer) => chunks.push(chunk))
-      res.on('end', () => resolve({
-        status: res.statusCode,
-        headers: res.headers,
-        text: Buffer.concat(chunks).toString('utf8'),
-      }))
+      res.on('end', () => {
+        const buffer = Buffer.concat(chunks)
+        resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          text: buffer.toString('utf8'),
+          buffer,
+        })
+      })
     })
     req.on('error', reject)
     req.end(body)
@@ -318,7 +414,15 @@ test('共享口令登录、长期 Cookie、防爆破限流以及改口令失效'
   const authConfig = parseAuthConfig(undefined, hashed)
   assert.ok(authConfig)
 
-  const server = createApp(db, tmpdir(), origin, null, authConfig).listen(0, '127.0.0.1')
+  const authPhotos = await mkdtemp(join(tmpdir(), 'wearly-auth-photos-'))
+  t.after(() => rm(authPhotos, { recursive: true, force: true }))
+  await writeFile(join(authPhotos, 'auth-item.jpg'), jpeg)
+  db.prepare(`
+    INSERT INTO items (id, wardrobe_id, category, original_key, cutout_key, cutout_status, created_at)
+    VALUES ('auth-item', 'local', 'top', 'auth-item.jpg', NULL, 'failed', 1000)
+  `).run()
+
+  const server = createApp(db, authPhotos, origin, null, authConfig).listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => server[Symbol.asyncDispose]())
   const address = server.address()
@@ -373,17 +477,39 @@ test('共享口令登录、长期 Cookie、防爆破限流以及改口令失效'
   const authedSession = await rawRequest(`${base}/api/auth/session`, 'GET', { Host: origin.host, Cookie: cookieHeader })
   assert.deepEqual(JSON.parse(authedSession.text), { required: true, authenticated: true })
 
-  // 退出登录清除 Cookie
+  // 携带 Cookie 访问版本化照片支持 304 协商缓存，但退出登录或改口令后即使携带 If-None-Match 也必须 401
+  const versionedPhotoUrl = `${base}/api/items/auth-item/photo?v=auth-item.jpg`
+  const authedPhoto = await rawRequest(versionedPhotoUrl, 'GET', { Host: origin.host, Cookie: cookieHeader })
+  assert.equal(authedPhoto.status, 200)
+  assert.equal(authedPhoto.headers['cache-control'], 'private, no-cache')
+  const authPhotoEtag = authedPhoto.headers['etag']
+  assert.equal(typeof authPhotoEtag, 'string')
+  const authedRevalidated = await rawRequest(versionedPhotoUrl, 'GET', {
+    Host: origin.host,
+    Cookie: cookieHeader,
+    'If-None-Match': authPhotoEtag as string,
+  })
+  assert.equal(authedRevalidated.status, 304)
+
+  // 退出登录清除 Cookie 并下发 Clear-Site-Data 清缓存
   const loggedOut = await rawRequest(`${base}/api/auth/logout`, 'POST', { ...baseHeaders, Cookie: cookieHeader })
   assert.equal(loggedOut.status, 204)
+  assert.equal(loggedOut.headers['clear-site-data'], '"cache"')
   const clearCookie = Array.isArray(loggedOut.headers['set-cookie'])
     ? loggedOut.headers['set-cookie'][0]
     : (loggedOut.headers['set-cookie'] ?? '')
   assert.match(clearCookie, /Max-Age=0/)
 
-  // 更换口令重启后，旧 Cookie 自动失效
+  const unauthedPhotoRevalidate = await rawRequest(versionedPhotoUrl, 'GET', {
+    Host: origin.host,
+    'If-None-Match': authPhotoEtag as string,
+  })
+  assert.equal(unauthedPhotoRevalidate.status, 401)
+  assert.equal(unauthedPhotoRevalidate.headers['cache-control'], 'no-store')
+
+  // 更换口令重启后，旧 Cookie 即使带 If-None-Match 也自动失效
   const rotatedConfig = parseAuthConfig('9999', undefined)
-  const restarted = createApp(db, tmpdir(), origin, null, rotatedConfig).listen(0, '127.0.0.1')
+  const restarted = createApp(db, authPhotos, origin, null, rotatedConfig).listen(0, '127.0.0.1')
   await once(restarted, 'listening')
   t.after(() => restarted[Symbol.asyncDispose]())
   const restartedAddr = restarted.address()
@@ -393,6 +519,13 @@ test('共享口令登录、长期 Cookie、防爆破限流以及改口令失效'
     Cookie: cookieHeader,
   })
   assert.equal(staleRes.status, 401)
+  const stalePhotoRevalidate = await rawRequest(`http://127.0.0.1:${restartedAddr.port}/api/items/auth-item/photo?v=auth-item.jpg`, 'GET', {
+    Host: origin.host,
+    Cookie: cookieHeader,
+    'If-None-Match': authPhotoEtag as string,
+  })
+  assert.equal(stalePhotoRevalidate.status, 401)
+  assert.equal(stalePhotoRevalidate.headers['cache-control'], 'no-store')
 })
 
 test('生产拒绝占位口令与双配置冲突、哈希无 $ 字符、多 IP 错试受并发与节拍约束但不锁合法用户且锁定返回剩余窗口时长', async (t) => {
